@@ -570,6 +570,23 @@ function addMsg(role, text, cls = '') {
   const bubbleEl = wrap.querySelector('.bubble');
   bubbleEl.innerHTML = role === 'user' ? esc(text).replace(/\n/g, '<br>') : renderMd(text);
   if (role === 'assistant') enhanceMermaid(bubbleEl);
+  // Add a copy button to the bubble
+  const copyBtn = document.createElement('button');
+  copyBtn.textContent = 'Copy';
+  copyBtn.className = 'copy-msg-btn';
+  copyBtn.title = 'Copy message text';
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(bubbleEl.innerText);
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+    } catch (e) {
+      copyBtn.textContent = 'Copy failed';
+      setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+    }
+  };
+  wrap.appendChild(copyBtn);
+
   $('chat-inner').appendChild(wrap);
   $('chat').scrollTop = $('chat').scrollHeight;
   return wrap.querySelector('.bubble');
