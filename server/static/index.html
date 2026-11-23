@@ -661,7 +661,8 @@ async function send() {
     status('');
   } catch (e) {
     if (bubble) { bubble.innerHTML = renderMd('⚠️ ' + (e.message || 'Request failed')); enhanceMermaid(bubble); }
-    status('Check that a model is loaded (open Model).', true);
+    //status('Check that a model is loaded (open Model).', true);
+    status('Request failed. See the error message above.', true); //Changed the catchall text to be more generic rather than model specific
   }
   busy = false;
   updateComposerState();
