@@ -86,6 +86,11 @@ button:focus-visible, .eng-item:focus-visible, #input:focus-visible, select:focu
 #status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
 #status-dot.ok { background: var(--ok); } #status-dot.err { background: var(--err); }
 #chat { flex: 1; overflow-y: auto; padding: var(--space-5); }
+#chat.drag-over {
+  outline: 3px dashed var(--accent2);
+  outline-offset: -8px;
+  background: rgba(91, 143, 196, 0.08);
+}
 #chat-inner { max-width: 860px; margin: 0 auto; }
 .msg { margin-bottom: var(--space-5); }
 .msg .who { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
@@ -343,11 +348,10 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
   </div>
 </dialog>
 
-<!--
+
 <input type="file" id="file-input" multiple style="display:none">
--->
 <!-- Allow folder upload -->
-<input type="file" id="file-input" multiple webkitdirectory style="display:none">
+<input type="file" id="folder-input" multiple webkitdirectory style="display:none">
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -720,6 +724,7 @@ async function send() {
 }
 
 /* ---------- attachments ---------- */
+/*
 $('btn-attach').onclick = () => $('file-input').click();
 $('file-input').onchange = async () => {
   if (!activeId) { status('Create an engagement first.', true); return; }
@@ -737,6 +742,73 @@ $('file-input').onchange = async () => {
   $('file-input').value = '';
   await refreshFiles();
 };
+*/
+/* ---------- attachments ---------- */
+$('btn-attach').onclick = () => $('file-input').click();
+
+async function ingestFiles(files) {
+  if (!activeId) {
+    status('Create an engagement first.', true);
+    return;
+  }
+
+  for (const file of files) {
+    status('Ingesting ' + file.name + '…');
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('engagement_id', activeId);
+
+    try {
+      const r = await api('/upload', { method: 'POST', body: fd });
+      status('Indexed ' + file.name + ' — ' + r.chunks_indexed + ' chunks.');
+      addMsg('assistant', `📄 **${esc(file.name)}** ingested: ${r.chunks_indexed} chunks indexed. Ask me to review it.`);
+    } catch (e) {
+      status('Upload failed: ' + e.message, true);
+    }
+  }
+
+  await refreshFiles();
+}
+
+$('file-input').onchange = async () => {
+  await ingestFiles(Array.from($('file-input').files));
+  $('file-input').value = '';
+};
+
+/* ---------- drag and drop ---------- */
+const chatArea = $('chat');
+let dragDepth = 0;
+
+chatArea.addEventListener('dragenter', e => {
+  e.preventDefault();
+  dragDepth++;
+  chatArea.classList.add('drag-over');
+});
+
+chatArea.addEventListener('dragover', e => {
+  e.preventDefault();
+});
+
+chatArea.addEventListener('dragleave', e => {
+  e.preventDefault();
+  dragDepth--;
+
+  if (dragDepth <= 0) {
+    dragDepth = 0;
+    chatArea.classList.remove('drag-over');
+  }
+});
+
+chatArea.addEventListener('drop', async e => {
+  e.preventDefault();
+  dragDepth = 0;
+  chatArea.classList.remove('drag-over');
+
+  const files = Array.from(e.dataTransfer.files);
+  if (files.length) {
+    await ingestFiles(files);
+  }
+});
 
 /* ---------- delete engagement dialog ---------- */
 const dlgDelEng = $('dlg-del-eng');
