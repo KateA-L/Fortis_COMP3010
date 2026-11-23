@@ -111,7 +111,6 @@ button:focus-visible, .eng-item:focus-visible, #input:focus-visible, select:focu
   background: var(--accent2);
   border-color: var(--accent2);
 }
-}
 
 .bubble { border-radius: 8px; padding: 12px 16px; line-height: 1.6; font-size: 15px; word-wrap: break-word; word-break: break-word; }
 .bubble pre { background: #0b0f14; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; margin: 8px 0; font-size: 13px; font-family: var(--font-mono); }
@@ -344,7 +343,11 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
   </div>
 </dialog>
 
+<!--
 <input type="file" id="file-input" multiple style="display:none">
+-->
+<!-- Allow folder upload -->
+<input type="file" id="file-input" multiple webkitdirectory style="display:none">
 
 <script>
 const $ = (id) => document.getElementById(id);
