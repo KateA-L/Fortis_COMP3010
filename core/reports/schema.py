@@ -1,8 +1,35 @@
 from typing import Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+##SeverityLevel = Literal["Critical", "High", "Medium", "Low", "Informational"]
+##FrameworkName = Literal["NIST_CSF", "OWASP_TOP10", "CIS_CONTROLS"]
 
 SeverityLevel = Literal["Critical", "High", "Medium", "Low", "Informational"]
 FrameworkName = Literal["NIST_CSF", "OWASP_TOP10", "CIS_CONTROLS"]
+
+def normalise_framework(value: Optional[str]) -> Optional[str]:
+    """Convert recognised framework names and aliases to canonical values."""
+    if value is None:
+        return None
+
+    cleaned = value.strip().lower().replace("_", " ").replace("-", " ")
+    cleaned = " ".join(cleaned.split())
+
+    aliases = {
+        "nist csf": "NIST_CSF",
+        "nist cybersecurity framework": "NIST_CSF",
+        "nist cybersecurity framework 2.0": "NIST_CSF",
+        "owasp": "OWASP_TOP10",
+        "owasp top 10": "OWASP_TOP10",
+        "owasp top ten": "OWASP_TOP10",
+        "cis controls": "CIS_CONTROLS",
+        "cis controls v8": "CIS_CONTROLS",
+        "cis controls v8.1": "CIS_CONTROLS",
+    }
+
+    return aliases.get(cleaned, value)
+
+
 
 
 class Finding(BaseModel):
@@ -14,6 +41,11 @@ class Finding(BaseModel):
     framework: Optional[FrameworkName] = None
     control_id: Optional[str] = None
     remediation: str
+
+    @field_validator("framework", mode="before")
+    @classmethod
+    def normalise_framework_value(cls, value):
+        return normalise_framework(value)
 
 
 class SecurityReport(BaseModel):
