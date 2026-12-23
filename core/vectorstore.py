@@ -1,102 +1,234 @@
+
 import uuid
 from typing import List, Dict, Optional
-
 import chromadb
 from chromadb.config import Settings as ChromaSettings
-
 from .config import settings
 from . import bm25 as bm25_index
 from .embeddings import embed_texts, embed_query
 
+# Initialise the persistent ChromaDB client.
+# The database is stored locally using the configured persistence directory.
 _client = chromadb.PersistentClient(
     path=settings.chroma_persist_dir,
     settings=ChromaSettings(anonymized_telemetry=False),
 )
 
+# Define the collections used to store uploaded documents and security frameworks.
 USER_DOCS_COLLECTION = "user_documents"
 FRAMEWORKS_COLLECTION = "security_frameworks"
 
+# Retrieve the existing collections or create them if they do not exist.
 _user_docs = _client.get_or_create_collection(USER_DOCS_COLLECTION)
 _frameworks = _client.get_or_create_collection(FRAMEWORKS_COLLECTION)
-
 
 def add_user_document_chunks(
     engagement_id: str,
     filename: str,
     chunks: List[str],
+    evidence_id: str,
+    sha256: str,
 ) -> int:
+    """
+    Add uploaded document chunks to the user document collection.
+
+    Each chunk is stored with its engagement and filename information,
+    together with an evidence identifier and SHA-256 hash. This allows
+    retrieved chunks to retain a reference to the original uploaded file.
+
+    Args:
+        engagement_id: Identifier of the engagement receiving the evidence.
+        filename: Display filename of the uploaded document.
+        chunks: Extracted and processed document text chunks.
+        evidence_id: Unique identifier assigned to the uploaded evidence.
+        sha256: SHA-256 digest calculated from the original uploaded file.
+
+    Returns:
+        Number of chunks successfully added to the collection.
+    """
+    # Do not attempt to index a document if no chunks were generated.
     if not chunks:
         return 0
-    ids = [f"{engagement_id}::{filename}::{i}::{uuid.uuid4().hex[:8]}" for i in range(len(chunks))]
-    metadatas = [
-        {"engagement_id": engagement_id, "filename": filename, "chunk_index": i}
+
+    # Generate a unique database ID for each chunk.
+    # The random suffix helps prevent collisions when the same file is
+    # uploaded more than once within an engagement.
+    ids = [
+        f"{engagement_id}::{filename}::{i}::{uuid.uuid4().hex[:8]}"
         for i in range(len(chunks))
     ]
+
+    # Store metadata alongside every document chunk.
+    # The evidence ID identifies the original upload, while the SHA-256
+    # digest provides an integrity reference for the uploaded file.
+    metadatas = [
+        {
+            "engagement_id": engagement_id,
+            "filename": filename,
+            "chunk_index": i,
+            "evidence_id": evidence_id,
+            "sha256": sha256,
+        }
+        for i in range(len(chunks))
+    ]
+
+    # Generate vector embeddings for semantic document retrieval.
     embeddings = embed_texts(chunks)
-    _user_docs.add(ids=ids, embeddings=embeddings, documents=chunks, metadatas=metadatas)
+
+    # Store the chunk text, embeddings and associated metadata in ChromaDB.
+    _user_docs.add(
+        ids=ids,
+        embeddings=embeddings,
+        documents=chunks,
+        metadatas=metadatas,
+    )
+
+    # Mark the BM25 index as dirty so it can refresh its indexed documents.
     bm25_index.mark_dirty(USER_DOCS_COLLECTION)
+
     return len(chunks)
 
+def query_user_documents(
+    engagement_id: str,
+    query: str,
+    top_k: int
+) -> List[Dict]:
+    """
+    Search uploaded document chunks using semantic similarity.
 
-def query_user_documents(engagement_id: str, query: str, top_k: int) -> List[Dict]:
+    Results are restricted to the specified engagement so that evidence
+    from different investigations is not mixed together.
+    """
     result = _user_docs.query(
         query_embeddings=[embed_query(query)],
         n_results=top_k,
         where={"engagement_id": engagement_id},
     )
+
+    # Convert the ChromaDB response into a consistent result structure.
     return _flatten(result)
 
+def query_frameworks(
+    query: str,
+    top_k: int,
+    framework: Optional[str] = None
+) -> List[Dict]:
+    """
+    Search the stored security framework collection.
 
-def query_frameworks(query: str, top_k: int, framework: Optional[str] = None) -> List[Dict]:
+    An optional framework filter can restrict retrieval to a particular
+    framework, such as NIST CSF or OWASP.
+    """
     where = {"framework": framework} if framework else None
+
     result = _frameworks.query(
         query_embeddings=[embed_query(query)],
         n_results=top_k,
         where=where,
     )
+
     return _flatten(result)
 
+def seed_framework_chunks(
+    framework: str,
+    chunks: List[Dict[str, str]],
+    force: bool = False
+) -> None:
+    """
+    Seed the framework collection with built-in framework content.
 
-def seed_framework_chunks(framework: str, chunks: List[Dict[str, str]], force: bool = False) -> None:
-    """chunks: list of dicts with at least {"id": control_id, "text": control_text}.
-    Optional keys (title, version, source_url, function, category) are carried
-    through into Chroma metadata for citation/transparency in reports.
-    If force=True, replaces any existing entries for this framework (used when
-    loading verbatim official text over the built-in paraphrased seed)."""
+    Chunks must contain at least an ID and text value.
+    Optional metadata such as title, version and source URL is retained
+    to support transparency and citation in generated reports.
+
+    If force=True, existing entries for the framework are replaced.
+    This is useful when loading verbatim official text over built-in
+    paraphrased framework content.
+    """
     if not chunks:
         return
+
+    # Check whether content for this framework has already been loaded.
     existing = _frameworks.get(where={"framework": framework})
+
     if existing["ids"]:
         if not force:
             return  # already seeded, leave as-is
+
+        # Remove existing entries before inserting replacement content.
         _frameworks.delete(ids=existing["ids"])
 
+    # Create unique identifiers and extract the text to be embedded.
     ids = [f"{framework}::{c['id']}" for c in chunks]
     texts = [c["text"] for c in chunks]
+
+    # Prepare metadata for each framework chunk.
     metadatas = []
+
     for c in chunks:
-        meta = {"framework": framework, "control_id": c["id"], "source_type": "built_in"}
-        for optional_key in ("title", "version", "source_url", "function", "category"):
+        meta = {
+            "framework": framework,
+            "control_id": c["id"],
+            "source_type": "built_in",
+        }
+
+        # Preserve optional framework information where it is available.
+        for optional_key in (
+            "title",
+            "version",
+            "source_url",
+            "function",
+            "category",
+        ):
             if c.get(optional_key):
                 meta[optional_key] = c[optional_key]
+
         metadatas.append(meta)
+
+    # Generate embeddings and store the framework content.
     embeddings = embed_texts(texts)
-    _frameworks.add(ids=ids, embeddings=embeddings, documents=texts, metadatas=metadatas)
+
+    _frameworks.add(
+        ids=ids,
+        embeddings=embeddings,
+        documents=texts,
+        metadatas=metadatas,
+    )
+
+    # Refresh the BM25 index after adding framework content.
     bm25_index.mark_dirty(FRAMEWORKS_COLLECTION)
 
+def load_verbatim_framework_document(
+    framework: str,
+    source_name: str,
+    chunks: List[str]
+) -> int:
+    """
+    Load an official security framework document into the framework collection.
 
-def load_verbatim_framework_document(framework: str, source_name: str, chunks: List[str]) -> int:
-    """Ingests a user-supplied official standard document (e.g. the literal
-    NIST/OWASP/CIS PDF, parsed and chunked the same way as an uploaded client
-    document) as the authoritative text for `framework`, replacing any
-    built-in paraphrased seed for that framework. See app/frameworks/loader.py."""
+    This supports ingestion of user-supplied official standards, such as
+    NIST, OWASP or CIS documents, replacing built-in paraphrased content
+    for the specified framework.
+
+    See app/frameworks/loader.py for the framework loading process.
+    """
     if not chunks:
         return 0
+
+    # Remove existing entries for this framework before loading the
+    # replacement verbatim content.
     existing = _frameworks.get(where={"framework": framework})
+
     if existing["ids"]:
         _frameworks.delete(ids=existing["ids"])
 
-    ids = [f"{framework}::verbatim::{i}::{uuid.uuid4().hex[:8]}" for i in range(len(chunks))]
+    # Generate unique IDs for each chunk of the official document.
+    ids = [
+        f"{framework}::verbatim::{i}::{uuid.uuid4().hex[:8]}"
+        for i in range(len(chunks))
+    ]
+
+    # Identify the framework, source document and chunk position.
     metadatas = [
         {
             "framework": framework,
@@ -106,67 +238,150 @@ def load_verbatim_framework_document(framework: str, source_name: str, chunks: L
         }
         for i in range(len(chunks))
     ]
+
+    # Generate embeddings and store the official framework content.
     embeddings = embed_texts(chunks)
-    _frameworks.add(ids=ids, embeddings=embeddings, documents=chunks, metadatas=metadatas)
+
+    _frameworks.add(
+        ids=ids,
+        embeddings=embeddings,
+        documents=chunks,
+        metadatas=metadatas,
+    )
+
+    # Mark the framework index for refresh.
     bm25_index.mark_dirty(FRAMEWORKS_COLLECTION)
+
     return len(chunks)
 
+def get_document_chunks(
+    engagement_id: str,
+    filename: str
+) -> List[str]:
+    """
+    Return all chunks for one uploaded file in their original order.
 
-def get_document_chunks(engagement_id: str, filename: str) -> List[str]:
-    """Returns all chunks for one uploaded file, in original order -- used by
-    the map-reduce analysis pass to process a full document rather than a
-    similarity-search subset."""
+    This is used by the map-reduce analysis pass to process a full
+    document rather than relying only on a similarity-search subset.
+    """
+
+    # Retrieve chunks belonging to the requested engagement and filename.
     result = _user_docs.get(where={"$and": [
-        {"engagement_id": engagement_id}, {"filename": filename}
+        {"engagement_id": engagement_id},
+        {"filename": filename}
     ]})
+
+    # Restore the original chunk order using the stored chunk index.
     pairs = sorted(
         zip(result["metadatas"], result["documents"]),
         key=lambda p: p[0]["chunk_index"],
     )
+
     return [text for _, text in pairs]
 
-
 def list_engagement_files(engagement_id: str) -> List[str]:
+    """
+    Return the distinct uploaded filenames associated with an engagement.
+
+    This allows the application to display which documents have been
+    uploaded for the selected investigation.
+    """
+
     result = _user_docs.get(where={"engagement_id": engagement_id})
+
+    # Multiple chunks can belong to the same file, so return unique names.
     return sorted({m["filename"] for m in result["metadatas"]})
 
-
 def clear_engagement(engagement_id: str) -> None:
+    """
+    Remove all indexed user documents associated with an engagement.
+
+    This clears the corresponding document chunks from ChromaDB and
+    marks the BM25 index for refresh.
+    """
+
+    # Retrieve the IDs of all chunks belonging to this engagement.
     ids = _user_docs.get(where={"engagement_id": engagement_id})["ids"]
+
     if ids:
+        # Delete the document chunks and invalidate the BM25 index.
         _user_docs.delete(ids=ids)
         bm25_index.mark_dirty(USER_DOCS_COLLECTION)
 
 
-def _rrf_fuse(dense_hits: List[Dict], bm25_hits: List[Dict], top_k: int, k: int) -> List[Dict]:
-    """Reciprocal Rank Fusion of dense and BM25 result lists. Hits are keyed
-    by (text, metadata) identity since dense hits carry no chroma id."""
+def _rrf_fuse(
+    dense_hits: List[Dict],
+    bm25_hits: List[Dict],
+    top_k: int,
+    k: int
+) -> List[Dict]:
+    """
+    Combine dense and BM25 retrieval results using Reciprocal Rank Fusion.
+
+    Results are matched using their text and metadata because dense
+    retrieval results do not carry ChromaDB document IDs.
+    """
 
     def _key(hit: Dict):
-        return (hit["text"], tuple(sorted((hit["metadata"] or {}).items())))
+        # Build a stable identity from the text and associated metadata.
+        return (
+            hit["text"],
+            tuple(sorted((hit["metadata"] or {}).items()))
+        )
 
     fused = {}
+
+    # Add dense retrieval results and their reciprocal rank scores.
     for rank, hit in enumerate(dense_hits, start=1):
-        fused.setdefault(_key(hit), {"hit": hit, "score": 0.0})
+        fused.setdefault(
+            _key(hit),
+            {"hit": hit, "score": 0.0}
+        )
         fused[_key(hit)]["score"] += 1.0 / (k + rank)
+
+    # Add BM25 results to the same ranking structure.
     for rank, hit in enumerate(bm25_hits, start=1):
-        fused.setdefault(_key(hit), {"hit": hit, "score": 0.0})
+        fused.setdefault(
+            _key(hit),
+            {"hit": hit, "score": 0.0}
+        )
         fused[_key(hit)]["score"] += 1.0 / (k + rank)
-    ranked = sorted(fused.values(), key=lambda entry: entry["score"], reverse=True)
+
+    # Sort by combined score and return the highest-ranked results.
+    ranked = sorted(
+        fused.values(),
+        key=lambda entry: entry["score"],
+        reverse=True
+    )
+
     return [entry["hit"] for entry in ranked[:top_k]]
 
-
 def query_user_documents_hybrid(
-    engagement_id: str, query: str, top_k: int, candidate_multiplier: int = 4
+    engagement_id: str,
+    query: str,
+    top_k: int,
+    candidate_multiplier: int = 4
 ) -> List[Dict]:
-    """Dense retrieval fused with BM25 keyword scoring (RRF). The BM25 index
-    is scoped to the engagement via a metadata getter, mirroring the dense
-    where filter. Returns the same shape as query_user_documents."""
-    dense = query_user_documents(engagement_id, query, top_k * candidate_multiplier)
+    """
+    Perform hybrid retrieval against uploaded engagement documents.
 
+    Dense semantic search is combined with BM25 keyword search using
+    Reciprocal Rank Fusion. Both retrieval methods are restricted to
+    the same engagement.
+    """
+
+    # Retrieve a larger candidate set from dense semantic search.
+    dense = query_user_documents(
+        engagement_id,
+        query,
+        top_k * candidate_multiplier
+    )
+
+    # Provide BM25 with the engagement-specific document collection.
     def _getter():
         return _user_docs.get(where={"engagement_id": engagement_id})
 
+    # Retrieve keyword-based results, applying the same engagement filter.
     bm25_hits = bm25_index.search(
         USER_DOCS_COLLECTION,
         engagement_id,
@@ -175,19 +390,36 @@ def query_user_documents_hybrid(
         top_k * candidate_multiplier,
         where_pred=lambda meta: (meta or {}).get("engagement_id") == engagement_id,
     )
+
+    # Combine semantic and keyword results into one ranked list.
     return _rrf_fuse(dense, bm25_hits, top_k, settings.bm25_rrf_k)
 
 
 def query_frameworks_hybrid(
-    query: str, top_k: int, candidate_multiplier: int = 4, framework: Optional[str] = None
+    query: str,
+    top_k: int,
+    candidate_multiplier: int = 4,
+    framework: Optional[str] = None
 ) -> List[Dict]:
-    """Hybrid retrieval against the framework collection; optional framework
-    filter applies to both the dense where clause and the BM25 predicate."""
-    dense = query_frameworks(query, top_k * candidate_multiplier, framework=framework)
+    """
+    Perform hybrid retrieval against the security framework collection.
 
+    Dense semantic retrieval is combined with BM25 keyword retrieval.
+    An optional framework filter is applied to both methods.
+    """
+
+    # Retrieve semantic matches from the framework collection.
+    dense = query_frameworks(
+        query,
+        top_k * candidate_multiplier,
+        framework=framework
+    )
+
+    # Apply the optional framework filter to BM25 results.
     def _pred(meta) -> bool:
         return framework is None or (meta or {}).get("framework") == framework
 
+    # Retrieve all framework metadata for keyword-based search.
     def _getter():
         return _frameworks.get()
 
@@ -199,14 +431,38 @@ def query_frameworks_hybrid(
         top_k * candidate_multiplier,
         where_pred=_pred,
     )
+
+    # Fuse the two result lists and return the highest-ranked matches.
     return _rrf_fuse(dense, bm25_hits, top_k, settings.bm25_rrf_k)
 
-
 def _flatten(result: Dict) -> List[Dict]:
+    """
+    Convert a ChromaDB query response into a consistent list of results.
+
+    Each returned item contains the document text, its metadata and
+    its distance score. This structure is used by the retrieval functions.
+    """
+
     out = []
+
+    # Extract the first query's documents and metadata.
     docs = result.get("documents", [[]])[0]
     metas = result.get("metadatas", [[]])[0]
-    dists = result.get("distances", [[]])[0] if result.get("distances") else [None] * len(docs)
+
+    # Distances may not be present in every ChromaDB response.
+    # Use None when no distance values are supplied.
+    dists = (
+        result.get("distances", [[]])[0]
+        if result.get("distances")
+        else [None] * len(docs)
+    )
+
+    # Assemble each result into a consistent dictionary structure.
     for doc, meta, dist in zip(docs, metas, dists):
-        out.append({"text": doc, "metadata": meta, "distance": dist})
+        out.append({
+            "text": doc,
+            "metadata": meta,
+            "distance": dist
+        })
+
     return out
