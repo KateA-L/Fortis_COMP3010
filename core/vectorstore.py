@@ -1,11 +1,12 @@
 
 import uuid
-from typing import List, Dict, Optional
+from typing import Any, List, Dict, Optional
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 from .config import settings
 from . import bm25 as bm25_index
 from .embeddings import embed_texts, embed_query
+
 
 # Initialise the persistent ChromaDB client.
 # The database is stored locally using the configured persistence directory.
@@ -14,20 +15,23 @@ _client = chromadb.PersistentClient(
     settings=ChromaSettings(anonymized_telemetry=False),
 )
 
+
 # Define the collections used to store uploaded documents and security frameworks.
 USER_DOCS_COLLECTION = "user_documents"
 FRAMEWORKS_COLLECTION = "security_frameworks"
+
 
 # Retrieve the existing collections or create them if they do not exist.
 _user_docs = _client.get_or_create_collection(USER_DOCS_COLLECTION)
 _frameworks = _client.get_or_create_collection(FRAMEWORKS_COLLECTION)
 
+
 def add_user_document_chunks(
     engagement_id: str,
     filename: str,
     chunks: List[str],
-    evidence_id: str,
-    sha256: str,
+    evidence_id: Optional[str] = None,
+    sha256: Optional[str] = None,
 ) -> int:
     """
     Add uploaded document chunks to the user document collection.
@@ -61,16 +65,24 @@ def add_user_document_chunks(
     # Store metadata alongside every document chunk.
     # The evidence ID identifies the original upload, while the SHA-256
     # digest provides an integrity reference for the uploaded file.
-    metadatas = [
-        {
+    metadatas = []
+
+    for i in range(len(chunks)):
+        metadata = {
             "engagement_id": engagement_id,
             "filename": filename,
             "chunk_index": i,
-            "evidence_id": evidence_id,
-            "sha256": sha256,
         }
-        for i in range(len(chunks))
-    ]
+
+        # Only add provenance fields when actual values are supplied.
+        # ChromaDB does not accept None as a metadata value.
+        if evidence_id is not None:
+            metadata["evidence_id"] = evidence_id
+
+        if sha256 is not None:
+            metadata["sha256"] = sha256
+
+        metadatas.append(metadata)
 
     # Generate vector embeddings for semantic document retrieval.
     embeddings = embed_texts(chunks)
@@ -87,6 +99,7 @@ def add_user_document_chunks(
     bm25_index.mark_dirty(USER_DOCS_COLLECTION)
 
     return len(chunks)
+
 
 def query_user_documents(
     engagement_id: str,
@@ -108,6 +121,7 @@ def query_user_documents(
     # Convert the ChromaDB response into a consistent result structure.
     return _flatten(result)
 
+
 def query_frameworks(
     query: str,
     top_k: int,
@@ -128,6 +142,7 @@ def query_frameworks(
     )
 
     return _flatten(result)
+
 
 def seed_framework_chunks(
     framework: str,
@@ -198,6 +213,7 @@ def seed_framework_chunks(
     # Refresh the BM25 index after adding framework content.
     bm25_index.mark_dirty(FRAMEWORKS_COLLECTION)
 
+
 def load_verbatim_framework_document(
     framework: str,
     source_name: str,
@@ -254,6 +270,7 @@ def load_verbatim_framework_document(
 
     return len(chunks)
 
+
 def get_document_chunks(
     engagement_id: str,
     filename: str
@@ -279,6 +296,38 @@ def get_document_chunks(
 
     return [text for _, text in pairs]
 
+
+def get_document_chunks_with_metadata(
+    engagement_id: str,
+    filename: str
+) -> List[Dict[str, Any]]:
+    """
+    Return all chunks for one uploaded file in their original order,
+    together with their metadata.
+    """
+
+    # Retrieve chunks belonging to the requested engagement and filename.
+    result = _user_docs.get(where={"$and": [
+        {"engagement_id": engagement_id},
+        {"filename": filename}
+    ]})
+
+    # Sort by chunk index to restore original order.
+    sorted_pairs = sorted(
+        zip(result["metadatas"], result["documents"]),
+        key=lambda p: p[0]["chunk_index"],
+    )
+
+    # Return both text and metadata for each chunk.
+    return [
+        {
+            "text": text,
+            "metadata": meta
+        }
+        for meta, text in sorted_pairs
+    ]
+
+
 def list_engagement_files(engagement_id: str) -> List[str]:
     """
     Return the distinct uploaded filenames associated with an engagement.
@@ -291,6 +340,7 @@ def list_engagement_files(engagement_id: str) -> List[str]:
 
     # Multiple chunks can belong to the same file, so return unique names.
     return sorted({m["filename"] for m in result["metadatas"]})
+
 
 def clear_engagement(engagement_id: str) -> None:
     """
@@ -355,6 +405,7 @@ def _rrf_fuse(
     )
 
     return [entry["hit"] for entry in ranked[:top_k]]
+
 
 def query_user_documents_hybrid(
     engagement_id: str,
@@ -434,6 +485,7 @@ def query_frameworks_hybrid(
 
     # Fuse the two result lists and return the highest-ranked matches.
     return _rrf_fuse(dense, bm25_hits, top_k, settings.bm25_rrf_k)
+
 
 def _flatten(result: Dict) -> List[Dict]:
     """
