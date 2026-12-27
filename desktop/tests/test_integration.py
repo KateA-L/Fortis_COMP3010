@@ -68,15 +68,36 @@ def stub_llm(monkeypatch, call_log):
 
     async def fake_chat(messages, temperature=0.2, json_mode=False):
         system_content = messages[0]["content"] if messages else ""
+        user_content = messages[1]["content"] if len(messages) > 1 else ""
         call_log.append(system_content[:40])
 
         if "ONE batch of excerpts" in system_content:
             return json.dumps(FAKE_MAP_RESULT)
+
         if "already reviewed a client's full document set" in system_content:
             return json.dumps(FAKE_REPORT)
+
         if json_mode:
-            return json.dumps(FAKE_REPORT)
+            # EPT: Copy the report so the shared FAKE_REPORT fixture
+            # remains unchanged between tests.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            # Extract the exact evidence references supplied by Fortis
+            # alongside the uploaded document chunks.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach the actual references to each mocked finding.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
+
         return "This is a stub conversational reply from Fortis."
+
 
     async def fake_chat_stream(messages, temperature=0.2):
         system_content = messages[0]["content"] if messages else ""

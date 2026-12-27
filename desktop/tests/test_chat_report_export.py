@@ -8,6 +8,7 @@ button opens. This file pins that contract.
 import io
 import os
 import re
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,14 +64,28 @@ def _reports_before() -> set:
 def stub_llm(monkeypatch):
     async def fake_chat(messages, temperature=0.2, json_mode=False):
         system_content = messages[0]["content"] if messages else ""
+        user_content = messages[1]["content"] if len(messages) > 1 else ""
+
         if "ONE batch of excerpts" in system_content:
             return '{"key_points": [], "findings": []}'
-        if "already reviewed a client's real document set" in system_content:
-            import json
-            return json.dumps(FAKE_REPORT)
+
         if json_mode:
-            import json
-            return json.dumps(FAKE_REPORT)
+            # EPT: Copy the fixture so tests cannot modify shared test data.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            # Extract the evidence references supplied in the actual prompt.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Give each mocked finding the references available to the model.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
+
         return "This is a stub conversational reply from Fortis."
 
     async def fake_chat_stream(messages, temperature=0.2):

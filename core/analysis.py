@@ -46,8 +46,8 @@ FRAMEWORK_PROBE_QUERIES = [
 
 FLAT_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant. You will be \
 given excerpts from a client's uploaded documents/configs/code plus relevant security \
-framework controls. Produce a structured security assessment as JSON ONLY -- no prose \
-outside the JSON, no markdown fences.
+framework controls. Each document excerpt has an evidence reference. Produce a \
+structured security assessment as JSON ONLY -- no prose outside the JSON, no markdown fences.
 
 Respond with a single JSON object matching exactly this shape:
 {
@@ -64,7 +64,8 @@ Respond with a single JSON object matching exactly this shape:
       "source_file": string or null,
       "framework": "NIST_CSF" | "OWASP_TOP10" | "CIS_CONTROLS" | null,
       "control_id": string or null,
-      "remediation": string
+      "remediation": string,
+      "evidence_refs": [string]
     }
   ],
   "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
@@ -79,6 +80,12 @@ not supported by the evidence.
 in the executive summary.
 - Map to a framework control only when there's a clear match; otherwise use null.
 - evidence must quote or closely paraphrase the specific excerpt that triggered the finding.
+- Every finding must include at least one evidence_refs entry identifying the supplied \
+document chunk or chunks that support it.
+- evidence_refs must contain ONLY exact references supplied in the input. Never invent, \
+modify or guess an evidence reference.
+- Use the references to identify the specific chunks supporting each finding, not merely \
+the document in general.
 - diagram: include ONLY if the reviewed documents clearly describe a system architecture or \
 data flow. Must be a simple mermaid flowchart TD or flowchart LR block source (no fences \
 inside the JSON string, no @{...} shape syntax, quoted labels, under ~15 nodes). Otherwise null.
@@ -244,12 +251,73 @@ def _parse_json_response(text: str) -> Dict:
 
 # ---- Flat path (small engagements) --------------------------------------
 
+
+# EPT: Validate that the model only refers to document chunks supplied by Fortis.
+# The mapping is passed in explicitly so each reference can be checked against
+# the metadata of the actual stored chunk.
+def _validate_references(reference_metadata: Dict[str, Dict], response: Dict) -> None:
+    """Reject findings that contain missing or unknown evidence references."""
+    supplied_references = set(reference_metadata)
+
+    for finding in response.get("findings", []):
+        refs = finding.get("evidence_refs")
+
+        # Every finding must identify at least one supporting chunk.
+        if not isinstance(refs, list) or not refs:
+            raise ValueError(
+                f"Finding '{finding.get('title', 'Untitled')}' has no evidence references."
+            )
+
+        # Check that every reference is a string supplied by Fortis.
+        if any(not isinstance(ref, str) for ref in refs):
+            raise ValueError("A finding contains an invalid evidence reference.")
+
+        unknown_refs = set(refs) - supplied_references
+        if unknown_refs:
+            raise ValueError(
+                f"Unknown evidence references detected: {', '.join(unknown_refs)}"
+            )
+
+
 async def _generate_flat(engagement_id: str, focus_instructions: str) -> SecurityReport:
     filenames = vectorstore.list_engagement_files(engagement_id)
-    parts = ["=== Uploaded document excerpts ==="]
+    parts = ["=== Uploaded document excerpts with evidence references ==="]
+
+    # EPT: Keep a mapping from each prompt reference to the metadata of its
+    # actual stored chunk. References are deterministic so they can be
+    # reconstructed from the same stored metadata when needed later.
+    reference_metadata: Dict[str, Dict] = {}
+
     for filename in filenames:
-        for i, chunk in enumerate(vectorstore.get_document_chunks(engagement_id, filename)):
-            parts.append(f"[{filename} — chunk {i}]\n{chunk}")
+        # Retrieve each chunk together with its stored metadata.
+        for chunk_dict in vectorstore.get_document_chunks_with_metadata(engagement_id, filename):
+            text = chunk_dict["text"]
+            metadata = chunk_dict["metadata"]
+            chunk_index = metadata["chunk_index"]
+
+            # New uploads have an evidence ID and SHA-256 hash. Include the
+            # chunk index so that different chunks from the same file have
+            # distinct references.
+            evidence_id = metadata.get("evidence_id")
+            sha256 = metadata.get("sha256")
+
+            if evidence_id and sha256:
+                reference = (
+                    f"EVIDENCE:{evidence_id}:SHA256:{sha256}:CHUNK:{chunk_index}"
+                )
+            else:
+                # Older uploads lack cryptographic provenance metadata.
+                # This reference supports navigation only; it does not claim
+                # that the original file has a verified evidence ID or hash.
+                reference = (
+                    f"LEGACY:{engagement_id}:{filename}:CHUNK:{chunk_index}"
+                )
+
+            # Store the trusted mapping locally for validation and resolution.
+            reference_metadata[reference] = metadata
+
+            # Supply the exact reference alongside the text to the model.
+            parts.append(f"[Evidence reference: {reference}]\n{text}")
 
     user_content = (
         _engagement_header(engagement_id)
@@ -261,6 +329,10 @@ async def _generate_flat(engagement_id: str, focus_instructions: str) -> Securit
         user_content += f"\n\n=== Additional client instructions ===\n{focus_instructions}"
 
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
+
+    # EPT: Reject missing or invented references before constructing the report.
+    _validate_references(reference_metadata, data)
+
     return SecurityReport.model_validate(data)
 
 
@@ -280,6 +352,7 @@ def _plan_map_batches(engagement_id: str, filenames: List[str], max_tokens: int)
         chunks = vectorstore.get_document_chunks(engagement_id, filename)
         plan.append((filename, _batch_chunks(chunks, max_tokens)))
     return plan
+
 
 async def _map_document(filename: str, batches: List[List[str]]) -> Tuple[List[Dict], List[str]]:
     all_findings: List[Dict] = []

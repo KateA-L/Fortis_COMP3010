@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 SeverityLevel = Literal["Critical", "High", "Medium", "Low", "Informational"]
 FrameworkName = Literal["NIST_CSF", "OWASP_TOP10", "CIS_CONTROLS"]
 
+
 def normalise_framework(value: Optional[str]) -> Optional[str]:
     """Convert recognised framework names and aliases to canonical values."""
     if value is None:
@@ -30,8 +31,6 @@ def normalise_framework(value: Optional[str]) -> Optional[str]:
     return aliases.get(cleaned, value)
 
 
-
-
 class Finding(BaseModel):
     title: str
     severity: SeverityLevel
@@ -42,11 +41,14 @@ class Finding(BaseModel):
     control_id: Optional[str] = None
     remediation: str
 
+    # References to the original document chunks supporting this finding.
+    # Optional to maintain compatibility with existing reports.
+    evidence_refs: Optional[List[str]] = None
+
     @field_validator("framework", mode="before")
     @classmethod
     def normalise_framework_value(cls, value):
         return normalise_framework(value)
-
 
 class SecurityReport(BaseModel):
     title: str
@@ -60,14 +62,12 @@ class SecurityReport(BaseModel):
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Informational"]
 
-
 def severity_counts(report: SecurityReport) -> Dict[str, int]:
     counts = {sev: 0 for sev in SEVERITY_ORDER}
     for finding in report.findings:
         if finding.severity in counts:
             counts[finding.severity] += 1
     return counts
-
 
 def framework_counts(report: SecurityReport) -> Dict[str, int]:
     counts: Dict[str, int] = {}
