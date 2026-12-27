@@ -17,10 +17,38 @@ import os
 import threading
 import time
 from typing import List, Dict, Optional
+import sysconfig
+logger = logging.getLogger(__name__)
 
 from core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Register NVIDIA CUDA DLL directories on Windows so llama-cpp-python
+# can locate its CUDA dependencies when loading llama.dll.
+_DLL_DIRECTORY_HANDLES = []
+
+def _configure_windows_dll_search_path():
+    """Register installed NVIDIA DLL directories for Windows."""
+    if os.name != "nt":
+        return
+
+    nvidia_dir = os.path.join(sysconfig.get_paths()["purelib"], "nvidia")
+
+    if not os.path.isdir(nvidia_dir):
+        return
+
+    for root, dirs, _ in os.walk(nvidia_dir):
+        if os.path.basename(root).lower() == "bin":
+            try:
+                _DLL_DIRECTORY_HANDLES.append(
+                    os.add_dll_directory(root)
+                )
+                logger.info("Registered NVIDIA DLL directory: %s", root)
+            except OSError:
+                logger.warning("Could not register NVIDIA DLL directory: %s", root)
+
+_configure_windows_dll_search_path()
 
 _LOCK = threading.Lock()
 _STATE: dict = {
