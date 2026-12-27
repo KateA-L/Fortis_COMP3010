@@ -823,26 +823,57 @@ document.addEventListener('click', (e) => {
 });
 
 async function ingestFiles(files) {
+  // An engagement must be selected before files can be uploaded.
   if (!activeId) {
     status('Create an engagement first.', true);
     return;
   }
 
+  // Process each file individually. This preserves support for
+  // individual uploads, folder uploads and drag-and-drop uploads.
   for (const file of files) {
     status('Ingesting ' + file.name + '…');
+
     const fd = new FormData();
     fd.append('file', file);
     fd.append('engagement_id', activeId);
 
     try {
+      // Upload the file and receive the backend-generated metadata.
+      // The evidence ID and SHA-256 must come from this response;
+      // the frontend must not generate its own values.
       const r = await api('/upload', { method: 'POST', body: fd });
+
+      // Preserve the existing ingestion status message.
       status('Indexed ' + file.name + ' — ' + r.chunks_indexed + ' chunks.');
-      addMsg('assistant', `📄 **${esc(file.name)}** ingested: ${r.chunks_indexed} chunks indexed. Ask me to review it.`);
+
+      // EPT ENHANCEMENT:
+      // Display the original filename, evidence ID and complete
+      // SHA-256 hash so the analyst can identify and verify the
+      // integrity of the uploaded evidence.
+      //
+      // The values below are taken directly from the backend response.
+      // The hash is displayed in full, without truncation.
+      addMsg('assistant',
+        `📄 **${esc(file.name)}** successfully ingested.
+
+**Chunks indexed:** ${r.chunks_indexed}
+
+**Evidence ID:** \`${esc(r.evidence_id)}\`
+
+**SHA-256:**
+\`${esc(r.sha256)}\`
+
+You can use this evidence ID and hash when reviewing the file's provenance.`
+      );
+
     } catch (e) {
+      // Preserve the existing upload error handling.
       status('Upload failed: ' + e.message, true);
     }
   }
 
+  // Preserve the existing file-list refresh after all uploads finish.
   await refreshFiles();
 }
 
