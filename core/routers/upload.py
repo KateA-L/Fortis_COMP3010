@@ -159,6 +159,36 @@ async def upload_file(
         "sha256": sha256_hash,
     }
 
+@router.get("/engagement/{engagement_id}/evidence-register")
+async def evidence_register(engagement_id: str):
+    """Return a deterministic evidence register for an engagement."""
+
+    if not store.get_engagement(engagement_id):
+        raise HTTPException(
+            404,
+            f"Engagement '{store.clean(engagement_id)}' not found."
+        )
+
+    register = vectorstore.generate_evidence_register(engagement_id)
+
+    summary = {
+        "valid": sum(
+            item["validation_status"] == "VALID" for item in register
+        ),
+        "incomplete": sum(
+            item["validation_status"] == "INCOMPLETE" for item in register
+        ),
+        "inconsistent": sum(
+            item["validation_status"] == "INCONSISTENT" for item in register
+        ),
+    }
+
+    return {
+        "engagement_id": engagement_id,
+        "evidence_register": register,
+        "total_evidence_items": len(register),
+        "validation_summary": summary,
+    }
 
 @router.get("/engagement/{engagement_id}/files")
 async def engagement_files(engagement_id: str):

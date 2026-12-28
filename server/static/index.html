@@ -297,6 +297,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
     <span id="status-dot"></span>
     <span class="eng-title" id="eng-title">No engagement selected</span>
     <span class="spacer"></span>
+    <button id="btn-evidence-register" disabled>Evidence Register</button>
     <button id="clear-chat-btn" title="Delete the saved chat history for this engagement" style="display:none">Clear chat</button>
     <button id="model-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010-2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>Model</button>
   </div>
@@ -380,6 +381,33 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18
   <div id="dl-status"></div>
   <div class="row">
     <button onclick="dlgModel.close()">Close</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-evidence-register"
+        style="width:min(1100px,95vw);max-height:85vh;overflow:auto;">
+
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+    <h3 style="margin:0">Evidence Register</h3>
+    <button id="evidence-register-close">Close</button>
+  </div>
+
+  <p id="evidence-register-summary">Loading evidence metadata…</p>
+
+  <div style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:8px">Evidence ID</th>
+          <th style="text-align:left;padding:8px">Filename</th>
+          <th style="text-align:left;padding:8px">SHA-256</th>
+          <th style="text-align:left;padding:8px">Chunks</th>
+          <th style="text-align:left;padding:8px">Validation</th>
+          <th style="text-align:left;padding:8px">Details</th>
+        </tr>
+      </thead>
+      <tbody id="evidence-register-body"></tbody>
+    </table>
   </div>
 </dialog>
 
@@ -643,10 +671,92 @@ async function refreshFiles() {
 
 function updateComposerState() {
   $('btn-send').disabled = busy || !activeId;
+  $('btn-evidence-register').disabled = !activeId;
   $('input').style.opacity = activeId ? '1' : '.5';
   $('input').style.pointerEvents = activeId ? 'auto' : 'none';
   $('clear-chat-btn').style.display = activeId ? '' : 'none';
 }
+
+// Evidence Register dialog controls
+
+const dlgEvidenceRegister = $('dlg-evidence-register');
+
+$('btn-evidence-register').onclick = async () => {
+  if (!activeId) return;
+
+  dlgEvidenceRegister.showModal();
+
+  const summary = $('evidence-register-summary');
+  const tbody = $('evidence-register-body');
+
+  summary.textContent = 'Loading evidence metadata...';
+  tbody.replaceChildren();
+
+  try {
+    const data = await api(
+      '/upload/engagement/' +
+      encodeURIComponent(activeId) +
+      '/evidence-register'
+    );
+
+    const records = data.evidence_register || [];
+    const counts = data.validation_summary || {};
+
+    summary.textContent =
+      `Evidence items: ${data.total_evidence_items || 0} | ` +
+      `Valid: ${counts.valid || 0} | ` +
+      `Incomplete: ${counts.incomplete || 0} | ` +
+      `Inconsistent: ${counts.inconsistent || 0}`;
+
+    if (records.length === 0) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 6;
+      cell.textContent = 'No evidence records found for this engagement.';
+      cell.style.padding = '12px';
+      row.appendChild(cell);
+      tbody.appendChild(row);
+      return;
+    }
+
+    for (const item of records) {
+      const row = document.createElement('tr');
+
+      const details = item.validation_details || item.details || [];
+      const detailsText = Array.isArray(details)
+        ? details.join('; ')
+        : String(details);
+
+      const values = [
+        item.evidence_id || 'Missing',
+        item.filename || 'Unknown',
+        item.sha256 || 'Missing',
+        item.chunks_indexed ?? 'Unknown',
+        item.validation_status || 'Unknown',
+        detailsText || 'None'
+      ];
+
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value);
+        cell.style.padding = '8px';
+        cell.style.borderTop = '1px solid var(--border)';
+        cell.style.overflowWrap = 'anywhere';
+        row.appendChild(cell);
+      }
+
+      tbody.appendChild(row);
+    }
+
+  } catch (error) {
+    summary.textContent =
+      'Could not load evidence register: ' + error.message;
+  }
+};
+
+$('evidence-register-close').onclick = () => {
+  dlgEvidenceRegister.close();
+};
 
 /* ---------- chat ---------- */
 function addMsg(role, text, cls = '') {

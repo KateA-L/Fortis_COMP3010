@@ -2,6 +2,7 @@
 import uuid
 from typing import Any, List, Dict, Optional
 import chromadb
+import re
 from chromadb.config import Settings as ChromaSettings
 from .config import settings
 from . import bm25 as bm25_index
@@ -327,6 +328,141 @@ def get_document_chunks_with_metadata(
         for meta, text in sorted_pairs
     ]
 
+def generate_evidence_register(engagement_id: str) -> List[Dict[str, Any]]:
+    """
+    Build a deterministic evidence register from stored ChromaDB metadata.
+
+    Evidence IDs identify uploads. ChromaDB chunk IDs preserve the identity
+    of records whose evidence ID is missing.
+    """
+    result = _user_docs.get(
+        where={"engagement_id": engagement_id},
+        include=["metadatas"],
+    )
+
+    chunk_ids = result.get("ids") or []
+    metadatas = result.get("metadatas") or []
+
+    groups = {}
+    unresolved = []
+
+    for chunk_id, metadata in zip(chunk_ids, metadatas):
+        metadata = metadata or {}
+        evidence_id = metadata.get("evidence_id")
+
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
+            unresolved.append({
+                "evidence_id": None,
+                "filename": metadata.get("filename"),
+                "sha256": metadata.get("sha256"),
+                "chunks_indexed": 1,
+                "validation_status": "INCOMPLETE",
+                "validation_details": [
+                    "Evidence ID is missing.",
+                    f"Unresolved ChromaDB chunk ID: {chunk_id}",
+                ],
+            })
+            continue
+
+        groups.setdefault(evidence_id, []).append({
+            "chunk_id": chunk_id,
+            "metadata": metadata,
+        })
+
+    register = []
+
+    for evidence_id, records in groups.items():
+        details = []
+        filenames = {
+            r["metadata"].get("filename")
+            for r in records
+            if isinstance(r["metadata"].get("filename"), str)
+            and r["metadata"]["filename"].strip()
+        }
+        hashes = {
+            r["metadata"].get("sha256")
+            for r in records
+            if isinstance(r["metadata"].get("sha256"), str)
+            and r["metadata"]["sha256"].strip()
+        }
+
+        if any(
+            not isinstance(r["metadata"].get("filename"), str)
+            or not r["metadata"]["filename"].strip()
+            for r in records
+        ):
+            details.append("Filename missing from one or more chunks.")
+
+        if any(
+            not isinstance(r["metadata"].get("sha256"), str)
+            or not r["metadata"]["sha256"].strip()
+            for r in records
+        ):
+            details.append("SHA-256 missing from one or more chunks.")
+
+        if len(filenames) > 1:
+            details.append("Conflicting filenames for this evidence ID.")
+
+        if len(hashes) > 1:
+            details.append("Conflicting SHA-256 values for this evidence ID.")
+
+        if any(
+            not isinstance(r["metadata"].get("sha256"), str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", r["metadata"]["sha256"])
+            for r in records
+        ):
+            details.append("One or more SHA-256 values are not valid 64-character hexadecimal hashes.")
+
+        indexes = [
+            r["metadata"].get("chunk_index")
+            for r in records
+        ]
+
+        valid_indexes = [
+            i for i in indexes
+            if isinstance(i, int) and not isinstance(i, bool) and i >= 0
+        ]
+
+        if len(valid_indexes) != len(indexes):
+            details.append("Missing or invalid chunk indexes.")
+
+        if len(set(valid_indexes)) != len(valid_indexes):
+            details.append("Duplicate chunk indexes.")
+
+        if (
+            len(valid_indexes) == len(indexes)
+            and len(set(valid_indexes)) == len(valid_indexes)
+            and set(valid_indexes) != set(range(len(records)))
+        ):
+            details.append("Chunk indexes are not contiguous from zero.")
+
+        if any("missing" in d.lower() for d in details):
+            status = "INCOMPLETE"
+        elif details:
+            status = "INCONSISTENT"
+        else:
+            status = "VALID"
+
+        register.append({
+            "evidence_id": evidence_id,
+            "filename": next(iter(filenames)) if len(filenames) == 1 else None,
+            "sha256": next(iter(hashes)) if len(hashes) == 1 else None,
+            "filenames": sorted(filenames),
+            "sha256_values": sorted(hashes),
+            "chunks_indexed": len(records),
+            "validation_status": status,
+            "validation_details": details,
+        })
+
+    register.extend(unresolved)
+
+    return sorted(
+        register,
+        key=lambda item: (
+            item["filename"] or "",
+            item["evidence_id"] or "",
+        ),
+    )
 
 def list_engagement_files(engagement_id: str) -> List[str]:
     """
