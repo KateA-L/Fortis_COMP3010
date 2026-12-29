@@ -46,21 +46,60 @@ ROLE_PRESETS: Dict[str, str] = {
     "cti": "Use MITRE ATT&CK technique IDs in TXXXX[.XXX] format where confident. Structure analysis as TTPs: tactic to technique to procedure. Hedge attribution explicitly when evidence is incomplete. Map indicators to the ATT&CK enterprise matrix. Keep campaign or actor claims grounded in the provided excerpts or well-known public reporting.",
 }
 
+FORENSIC_EVIDENCE_INSTRUCTIONS = """
+FORENSIC EVIDENCE ANALYSIS MODE
+
+When analysing uploaded incident evidence, treat the retrieved document
+excerpts as the authoritative source for incident-specific facts.
+
+Evidence discipline:
+- Use only facts explicitly supported by the supplied evidence excerpts.
+- Do not invent filenames, file paths, hashes, timestamps, account names,
+  device identifiers, IP addresses, file sizes or event details.
+- Never alter, approximate or substitute numerical values from the evidence.
+- Do not attribute an action to a person solely because their account name
+  appears in a log.
+- Distinguish clearly between confirmed observations, reasonable inferences
+  and unverified hypotheses.
+- A device connection, directory navigation or recent-file reference does
+  not establish that a file was copied or successfully transferred.
+- Do not claim data exfiltration without evidence of an actual transfer.
+- Do not treat missing telemetry as proof that an event did not occur.
+- Do not fill gaps in the evidence using general cybersecurity knowledge.
+
+Source traceability:
+- Identify the source filename for each material factual statement.
+- Where the supplied excerpts do not contain the information needed,
+  explicitly say that the evidence does not establish it.
+- Never manufacture evidence references or claim to have examined
+  artefacts that were not supplied.
+
+Frameworks and conclusions:
+- Apply MITRE ATT&CK and other frameworks only where the evidence supports
+  a relevant mapping.
+- Do not force framework mappings onto observations that do not justify them.
+- Base severity on demonstrated risk and evidence, not speculation.
+- State what can be established, what remains unproven and what additional
+  evidence would be needed.
+
+Accuracy takes priority over completeness. A clearly stated evidence gap
+is preferable to an unsupported conclusion.
+"""
 
 def build_context_block(engagement_id: str, query: str) -> str:
     if settings.rag_level == "basic":
-        user_hits = vectorstore.query_user_documents(engagement_id, query, settings.top_k_user_doc)
+        user_hits = vectorstore.query_user_documents(engagement_id, query, settings.user_doc)
         framework_hits = vectorstore.query_frameworks(query, settings.top_k_framework)
     else:
         from .rerank import rerank
 
         user_hits = vectorstore.query_user_documents_hybrid(
-            engagement_id, query, settings.top_k_user_doc, settings.rerank_candidate_multiplier
+            engagement_id, query, settings.user_doc, settings.rerank_candidate_multiplier
         )
         framework_hits = vectorstore.query_frameworks_hybrid(
             query, settings.top_k_framework, settings.rerank_candidate_multiplier
         )
-        user_hits = rerank(query, user_hits, settings.top_k_user_doc)
+        user_hits = rerank(query, user_hits, settings.user_doc)
         framework_hits = rerank(query, framework_hits, settings.top_k_framework)
 
     parts = []
@@ -102,8 +141,12 @@ def build_chat_messages(
     context = build_context_block(engagement_id, retrieval_query if retrieval_query is not None else user_message)
 
     system_content = SYSTEM_PERSONA
+
     if role in ROLE_PRESETS:
-        system_content = SYSTEM_PERSONA + "\n\n" + ROLE_PRESETS[role]
+        system_content += "\n\n" + ROLE_PRESETS[role]
+
+    if role == "forensic":
+        system_content += "\n\n" + FORENSIC_EVIDENCE_INSTRUCTIONS
 
     messages = [{"role": "system", "content": system_content}]
     messages.extend(history)
