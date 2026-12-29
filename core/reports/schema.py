@@ -50,6 +50,15 @@ class Finding(BaseModel):
     def normalise_framework_value(cls, value):
         return normalise_framework(value)
 
+class MappingCandidate(BaseModel):
+    technique_id: str
+    technique_title: str
+    rationale: str
+    evidence_refs: List[str]
+
+    # Set by Fortis, never trusted from model output.
+    human_review_status: Literal["pending"] = "pending"
+
 class SecurityReport(BaseModel):
     title: str
     client_context: str = Field(description="One-paragraph summary of what was reviewed")
@@ -59,6 +68,7 @@ class SecurityReport(BaseModel):
     overall_risk_rating: SeverityLevel
     recommendations_summary: List[str]
     diagram: Optional[str] = Field(default=None, description="Optional mermaid flowchart source describing the client architecture or data flow")
+    attck_candidate_mappings: List[MappingCandidate] = Field(default_factory=list)
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Informational"]
 

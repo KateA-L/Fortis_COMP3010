@@ -64,30 +64,76 @@ def call_log():
 @pytest.fixture(autouse=True)
 def stub_llm(monkeypatch, call_log):
     """Same canned-response routing as test_integration.py: map-stage prompts
-    ("ONE batch of excerpts") get the map result, reduce-stage prompts
-    ("already reviewed a client's full document set") get the full report,
-    other json_mode calls get the full report, and conversational calls get a
-    stub reply. Records the first 40 chars of each system prompt."""
+    get the map result, reduce-stage prompts get the full report, and
+    conversational calls get a stub reply. Records each system prompt."""
 
     async def fake_chat(messages, temperature=0.2, json_mode=False):
         system_content = messages[0]["content"] if messages else ""
+        user_content = messages[1]["content"] if len(messages) > 1 else ""
         call_log.append(system_content[:40])
 
         if "ONE batch of excerpts" in system_content:
-            return json.dumps(FAKE_MAP_RESULT)
+            # EPT: Copy the map result so the shared fixture remains unchanged.
+            response = json.loads(json.dumps(FAKE_MAP_RESULT))
+
+            # Extract the exact references supplied with this map batch.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach only references available in this specific batch.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
+
         if "already reviewed a client's full document set" in system_content:
-            return json.dumps(FAKE_REPORT)
+            # EPT: Copy the report so the shared fixture remains unchanged.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            # Extract the complete evidence-reference inventory supplied to reduce.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach the supplied references to each mocked finding.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
+
         if json_mode:
-            return json.dumps(FAKE_REPORT)
+            # EPT: Copy the report so the shared fixture remains unchanged.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            # Extract the exact references supplied by Fortis.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach the supplied references to each mocked finding.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
+
         return "This is a stub conversational reply from Fortis."
 
     async def fake_chat_stream(messages, temperature=0.2):
         system_content = messages[0]["content"] if messages else ""
         call_log.append(system_content[:40])
         text = await fake_chat(messages, temperature, json_mode=False)
+
         for word in text.split(" "):
             yield word + " "
 
+    # Patch the analysis and chat-router functions used by the application.
     monkeypatch.setattr("core.analysis.chat", fake_chat)
     monkeypatch.setattr("core.routers.chat.chat", fake_chat)
     monkeypatch.setattr("core.routers.chat.chat_stream", fake_chat_stream)
@@ -155,8 +201,17 @@ def test_one_mb_document_report_generation(client, call_log):
 
     gen = client.post(
         "/report/generate",
-        json={"engagement_id": eng["id"], "format": "docx", "focus_instructions": "", "allow_stub": True},
+        json={
+            "engagement_id": eng["id"],
+            "format": "docx",
+            "focus_instructions": "",
+            "allow_stub": True,
+        },
     )
+
+    # EPT diagnostic: expose the API validation detail if report generation fails.
+    print("STRESS REPORT RESPONSE:", gen.status_code, gen.text)
+
     assert gen.status_code == 200
     data = gen.json()
     assert data["findings_count"] == len(FAKE_REPORT["findings"])

@@ -78,7 +78,20 @@ def stub_llm(monkeypatch, call_log):
             })
 
         if "already reviewed a client's real document set" in system_content:
-            return json.dumps(FAKE_REPORT)
+            # EPT: Extract the trusted references supplied to the reduce
+            # stage and attach them to the mocked findings.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
 
         if json_mode:
             # EPT: The flat analysis path now requires evidence references.
@@ -205,6 +218,10 @@ def test_map_reduce_progress_tracks_batches(client):
         "/report/generate",
         json={"engagement_id": eng["id"], "format": "docx", "allow_stub": True},
     )
+
+    # Diagnostic: show the actual API error if report generation fails.
+    print("REPORT RESPONSE:", resp.status_code, resp.text)
+
     assert resp.status_code == 200
     snap = progress.snapshot()
     assert snap["active"] is False

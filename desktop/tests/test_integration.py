@@ -55,11 +55,9 @@ FAKE_MAP_RESULT = {
     ],
 }
 
-
 @pytest.fixture
 def call_log():
     return []
-
 
 @pytest.fixture(autouse=True)
 def stub_llm(monkeypatch, call_log):
@@ -71,19 +69,47 @@ def stub_llm(monkeypatch, call_log):
         user_content = messages[1]["content"] if len(messages) > 1 else ""
         call_log.append(system_content[:40])
 
+        
         if "ONE batch of excerpts" in system_content:
-            return json.dumps(FAKE_MAP_RESULT)
+            # EPT: Copy the map result so the shared fixture remains unchanged.
+            response = json.loads(json.dumps(FAKE_MAP_RESULT))
+
+            # Extract the exact references supplied with this map batch.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach only references available in this specific batch.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
 
         if "already reviewed a client's full document set" in system_content:
-            return json.dumps(FAKE_REPORT)
+            # EPT: Copy the report so the shared fixture remains unchanged.
+            response = json.loads(json.dumps(FAKE_REPORT))
+
+            # Extract the trusted evidence references supplied to the reduce stage.
+            evidence_refs = [
+                line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
+                for line in user_content.splitlines()
+                if "[Evidence reference: " in line
+            ]
+
+            # Attach the supplied references to each mocked finding.
+            for finding in response.get("findings", []):
+                finding["evidence_refs"] = evidence_refs[:]
+
+            return json.dumps(response)
 
         if json_mode:
             # EPT: Copy the report so the shared FAKE_REPORT fixture
             # remains unchanged between tests.
             response = json.loads(json.dumps(FAKE_REPORT))
 
-            # Extract the exact evidence references supplied by Fortis
-            # alongside the uploaded document chunks.
+            # Extract the exact evidence references supplied by Fortis.
             evidence_refs = [
                 line.split("[Evidence reference: ", 1)[1].split("]", 1)[0]
                 for line in user_content.splitlines()
@@ -98,14 +124,15 @@ def stub_llm(monkeypatch, call_log):
 
         return "This is a stub conversational reply from Fortis."
 
-
     async def fake_chat_stream(messages, temperature=0.2):
         system_content = messages[0]["content"] if messages else ""
         call_log.append(system_content[:40])
         text = await fake_chat(messages, temperature, json_mode=False)
+
         for word in text.split(" "):
             yield word + " "
 
+    # Patch the analysis and chat-router functions used by the application.
     monkeypatch.setattr("core.analysis.chat", fake_chat)
     monkeypatch.setattr("core.routers.chat.chat", fake_chat)
     monkeypatch.setattr("core.routers.chat.chat_stream", fake_chat_stream)
@@ -295,8 +322,13 @@ def test_report_generation_triggers_map_reduce_for_large_doc(client, call_log):
     )
 
     resp = client.post(
-        "/report/generate", json={"engagement_id": eng["id"], "format": "docx", "allow_stub": True}
+        "/report/generate",
+        json={"engagement_id": eng["id"], "format": "docx", "allow_stub": True}
     )
+
+    # EPT diagnostic: expose the API validation detail if report generation fails.
+    print("REPORT RESPONSE:", resp.status_code, resp.text)
+
     assert resp.status_code == 200
 
     # Map-reduce means: at least one MAP call plus exactly one REDUCE call,

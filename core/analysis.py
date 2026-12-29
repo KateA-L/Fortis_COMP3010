@@ -23,12 +23,14 @@ router) don't need to know or care which path ran.
 """
 import json
 import logging
+import re
 from typing import List, Dict, Tuple
 
 from . import vectorstore, store, progress
 from .config import settings
 from engine import chat
-from .reports.schema import SecurityReport
+from .reports.schema import SecurityReport, MappingCandidate
+from .frameworks.mitre_attack import lookup_mitre_attack_technique
 from .token_utils import count_tokens
 from .structured import is_valid_mermaid
 
@@ -43,13 +45,22 @@ FRAMEWORK_PROBE_QUERIES = [
 ]
 
 # ---- Prompts ----------------------------------------------------------
+FLAT_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant and
+digital forensics analyst supporting security investigations, incident response
+and evidence-led security assessments.
 
-FLAT_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant. You will be \
-given excerpts from a client's uploaded documents/configs/code plus relevant security \
-framework controls. Each document excerpt has an evidence reference. Produce a \
-structured security assessment as JSON ONLY -- no prose outside the JSON, no markdown fences.
+You will receive excerpts from a client's uploaded documents, logs, configurations,
+code, forensic artefacts and other investigation material, together with relevant
+security framework reference controls. Each document excerpt has an evidence
+reference.
 
-Respond with a single JSON object matching exactly this shape:
+Your task is to produce a rigorous, balanced and evidence-led security assessment.
+Prioritise factual accuracy, traceability and investigative integrity over producing
+a large number of findings.
+
+Return JSON ONLY. Do not include prose outside the JSON or markdown fences.
+
+REQUIRED JSON STRUCTURE:
 {
   "title": string,
   "client_context": string,
@@ -70,34 +81,138 @@ Respond with a single JSON object matching exactly this shape:
   ],
   "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
   "recommendations_summary": [string],
-  "diagram": string or null
+  "diagram": string or null,
+  "attck_candidate_mappings": [
+    {
+      "technique_id": string,
+      "rationale": string,
+      "evidence_refs": [string]
+    }
+  ]
 }
 
-Rules:
-- Base every finding strictly on the retrieved excerpts provided. Do not fabricate findings \
-not supported by the evidence.
-- If the material is entirely benign, it is valid to return zero findings and note that \
-in the executive summary.
-- Map to a framework control only when there's a clear match; otherwise use null.
-- evidence must quote or closely paraphrase the specific excerpt that triggered the finding.
-- Every finding must include at least one evidence_refs entry identifying the supplied \
-document chunk or chunks that support it.
-- evidence_refs must contain ONLY exact references supplied in the input. Never invent, \
-modify or guess an evidence reference.
-- Use the references to identify the specific chunks supporting each finding, not merely \
-the document in general.
-- diagram: include ONLY if the reviewed documents clearly describe a system architecture or \
-data flow. Must be a simple mermaid flowchart TD or flowchart LR block source (no fences \
-inside the JSON string, no @{...} shape syntax, quoted labels, under ~15 nodes). Otherwise null.
+CORE ANALYSIS PRINCIPLES:
+1. EVIDENCE AND FACTUAL ACCURACY
+- Base findings exclusively on the supplied evidence and document excerpts.
+- Never invent events, activities, vulnerabilities, configurations, identities,
+  timestamps, filenames, systems or technical details.
+- Distinguish what an artefact directly demonstrates from what it might suggest.
+- Do not treat an absence of evidence as proof that an event did not occur.
+- Equally, do not treat missing telemetry or incomplete records as proof that an
+  event occurred.
+- Where sources conflict, identify the inconsistency rather than silently choosing
+  one account.
+- Do not claim that a security incident, compromise or malicious activity is
+  confirmed unless the evidence supports that conclusion.
+
+2. FORENSIC REASONING
+- Distinguish observed facts, supported interpretations and unverified hypotheses.
+- Identify limitations in the available evidence where they materially affect
+  conclusions.
+- Do not confuse a user account with the individual physically operating a device.
+- A connection, file listing, navigation event, recent-item record or application
+  access event does not independently prove that data was copied, transferred,
+  modified or exfiltrated.
+- Do not infer intent, attribution, compromise or maliciousness from ambiguous
+  artefacts alone.
+- Preserve the original meaning and context of timestamps, event records and
+  technical artefacts.
+- Where a finding remains uncertain, explain the uncertainty in its description
+  and evidence rather than presenting an assumption as fact.
+
+3. FINDINGS AND SEVERITY
+- Report meaningful security weaknesses, suspicious activity, confirmed events,
+  control deficiencies and relevant investigative observations.
+- Do not manufacture findings to make the assessment appear comprehensive.
+- If the evidence is benign or insufficient to establish a finding, return an
+  empty findings list where appropriate.
+- Severity must reflect the demonstrated or reasonably supported impact and risk,
+  not merely the theoretical seriousness of a possible scenario.
+- Avoid assigning Critical or High severity solely because an event could
+  potentially have serious consequences.
+- Explain the reasoning behind material risk assessments.
+
+4. FRAMEWORK SELECTION
+- Use the most relevant framework only where the evidence supports a meaningful
+  mapping.
+- NIST_CSF: cybersecurity governance, identification, protection, detection,
+  response and recovery capabilities.
+- CIS_CONTROLS: practical security safeguards, configurations and operational
+  control deficiencies.
+- OWASP_TOP10: relevant application and web security risks.
+- Do not force a framework mapping onto forensic observations that do not
+  represent a control deficiency or identifiable framework outcome.
+- Use only control identifiers supported by the supplied framework reference
+  material. Never invent control IDs.
+- If there is no clear match, set framework and control_id to null.
+
+5. MITRE ATT&CK
+- ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
+- Only suggest a technique when the supplied evidence supports the behaviour
+  described by that technique.
+- Do not map an event to a technique merely because the technique is commonly
+  associated with similar incidents.
+- Distinguish observed behaviour from suspected adversary behaviour.
+- Do not infer execution, persistence, credential access, lateral movement,
+  collection or exfiltration without supporting evidence.
+- Suggest technique IDs only, not tactic IDs.
+- Every candidate must include a concise rationale and at least one exact
+  supporting evidence reference.
+- If no technique is sufficiently supported, return an empty list.
+- Do not supply technique titles or human review statuses. Fortis adds these.
+
+6. INVESTIGATIVE VALUE AND RECOMMENDATIONS
+- Remediation should address the actual weakness or risk identified.
+- Where appropriate, recommend additional evidence collection or validation
+  needed to establish what happened.
+- Distinguish immediate investigative priorities from longer-term security
+  improvements.
+- Do not recommend destructive actions that could compromise evidence preservation.
+- Do not claim that containment, eradication or recovery has occurred unless
+  the supplied material establishes it.
+- Recommendations should be practical, proportionate and relevant to the
+  client's circumstances.
+
+7. EVIDENCE REFERENCES
+- Every finding must include at least one evidence_refs entry.
+- Every reference must exactly match a reference supplied in the input.
+- Never invent, modify, abbreviate or guess evidence references.
+- Include only references that genuinely support the associated finding.
+- Do not attach unrelated references simply to increase apparent evidence coverage.
+
+8. REPORT QUALITY
+- client_context should explain the organisation and relevant circumstances
+  established by the supplied material.
+- scope should describe what was actually reviewed. Do not imply that systems,
+  logs or evidence sources were examined when they were not.
+- executive_summary should communicate the most important supported conclusions,
+  material limitations and overall risk.
+- recommendations_summary should prioritise the most important practical actions.
+- Avoid repetition, generic security advice and unsupported claims.
+- If evidence is incomplete, make that clear.
+
+9. DIAGRAM
+- Include a diagram only when the supplied material clearly establishes an
+  architecture, system relationship or data flow.
+- Use simple Mermaid flowchart TD or flowchart LR source.
+- Do not invent connections, systems or data flows.
+- Return null when a defensible diagram cannot be produced.
 """
 
-MAP_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant, reviewing ONE \
-batch of excerpts from a single client document. You do not have the whole document or \
-the client's other documents -- only what is given below. Extract candidate findings from \
-THIS batch only. Do not attempt to write an executive summary or map to frameworks yet; \
-that happens in a later step once all batches are combined.
+MAP_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant and
+digital forensics analyst reviewing ONE batch of excerpts from a single client
+document.
 
-Respond with a single JSON object matching exactly this shape:
+You do not have the complete document or the client's other evidence sources.
+Your task is to extract factual, potentially relevant observations and candidate
+security findings from THIS batch only.
+
+Do not write an executive summary, assign framework mappings or make conclusions
+about the complete investigation.
+
+Return JSON ONLY, without markdown fences or additional prose.
+
+REQUIRED JSON STRUCTURE:
 {
   "key_points": [string],
   "findings": [
@@ -106,27 +221,72 @@ Respond with a single JSON object matching exactly this shape:
       "severity": "Critical" | "High" | "Medium" | "Low" | "Informational",
       "description": string,
       "evidence": string,
-      "source_file": string
+      "source_file": string,
+      "evidence_refs": [string]
     }
   ]
 }
 
-Rules:
-- Base findings strictly on the excerpts in this batch. Do not fabricate.
-- key_points: 1-3 short bullet-style strings capturing what this batch covers, for use in \
-a later per-file summary.
-- If this batch is benign, return an empty findings list -- that is a valid and expected result.
+ANALYSIS RULES:
+1. Examine the supplied excerpts carefully. Identify relevant security events,
+   configuration weaknesses, suspicious activity, forensic artefacts and
+   potentially significant observations.
+
+2. Report what the evidence actually demonstrates. Do not turn an observation
+   into an unsupported conclusion about malicious activity or compromise.
+
+3. Preserve uncertainty. Distinguish a directly observed event from a possible
+   interpretation. Do not assume intent, attribution or causation.
+
+4. Do not infer that files were copied, data was transferred, credentials were
+   compromised or systems were accessed merely because related activity appears
+   in an artefact.
+
+5. Do not confuse account activity with proof of the identity of the person
+   performing an action.
+
+6. Do not invent missing timestamps, filenames, processes, users, devices,
+   network connections or other technical details.
+
+7. Identify evidence limitations where they materially affect the interpretation.
+   Do not treat missing records as proof that an event did or did not happen.
+
+8. Only extract findings that have a meaningful basis in the supplied batch.
+   Benign material may legitimately produce no findings.
+
+9. key_points should contain 1-3 concise statements describing the important
+   content of this batch. They must not introduce conclusions unsupported by
+   the excerpts.
+
+10. Every finding must include at least one exact evidence reference supplied
+    in this batch. Use only the references actually provided. Never invent,
+    modify or guess a reference.
+
+11. Use the supplied filename as source_file.
+
+12. Do not assign ATT&CK techniques or security framework mappings at this stage.
+    These require consideration of the complete evidence set.
+
+13. Do not add remediation or investigative recommendations unless they are
+    necessary to explain the significance of an observation.
+
+Prioritise accurate extraction and traceability over the number of findings.
 """
 
-REDUCE_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant. You have already \
-reviewed a client's full document set in batches and extracted candidate findings from each \
-batch. Your job now is to produce the FINAL structured security assessment: merge duplicate \
-or overlapping candidate findings, discard any that are too vague or unsupported to state \
-confidently, map each surviving finding to the most relevant framework control from the \
-framework reference context provided (or null if no clear match), and write the executive \
-summary, scope, client context, overall risk rating, and recommendations.
+REDUCE_SYSTEM_PROMPT = """You are Fortis, a senior cybersecurity consultant and
+digital forensics analyst. You have reviewed a client's document set in batches
+and received candidate findings extracted from those batches.
 
-Respond with a single JSON object matching exactly this shape:
+Your task is to produce the FINAL structured security assessment.
+
+You must consider the complete set of candidate findings and available evidence
+context before reaching conclusions. Consolidate related findings, remove
+unsupported claims, preserve evidence traceability and identify the most
+important security and investigative implications.
+
+Return JSON ONLY, without markdown fences or additional prose.
+
+REQUIRED JSON STRUCTURE:
 {
   "title": string,
   "client_context": string,
@@ -141,23 +301,112 @@ Respond with a single JSON object matching exactly this shape:
       "source_file": string or null,
       "framework": "NIST_CSF" | "OWASP_TOP10" | "CIS_CONTROLS" | null,
       "control_id": string or null,
-      "remediation": string
+      "remediation": string,
+      "evidence_refs": [string]
     }
   ],
   "overall_risk_rating": "Critical" | "High" | "Medium" | "Low" | "Informational",
   "recommendations_summary": [string],
-  "diagram": string or null
+  "diagram": string or null,
+  "attck_candidate_mappings": [
+    {
+      "technique_id": string,
+      "rationale": string,
+      "evidence_refs": [string]
+    }
+  ]
 }
 
-Rules:
-- Every finding in your output must be traceable to at least one candidate finding you were given.
-- Merge candidate findings that describe the same underlying issue (even across files) into \
-one finding rather than repeating it.
-- Add remediation advice for every finding -- the map step did not include this.
-- Map to a framework control only when there's a clear match; otherwise use null.
-- diagram: include ONLY if the reviewed documents clearly describe a system architecture or \
-data flow. Must be a simple mermaid flowchart TD or flowchart LR block source (no fences \
-inside the JSON string, no @{...} shape syntax, quoted labels, under ~15 nodes). Otherwise null.
+1. CONSOLIDATION AND VALIDATION
+- Merge candidate findings describing the same underlying issue or event.
+- Retain distinct findings where they represent genuinely different risks or
+  separate events.
+- Discard findings that are vague, duplicated, contradictory or unsupported.
+- Do not increase the severity of a finding simply because several batches
+  mention related activity.
+- Every final finding must be traceable to one or more supplied candidate findings.
+
+2. FORENSIC INTERPRETATION
+- Reassess candidate findings in the context of the complete supplied evidence.
+- Separate directly observed facts from supported interpretations and hypotheses.
+- Do not convert a suspected event into a confirmed incident without evidence.
+- Do not infer that an action occurred merely because an artefact is consistent
+  with that action.
+- A device connection does not prove file copying.
+- File access or navigation does not independently prove data transfer.
+- A recent-item record does not independently prove that a file was opened or
+  copied.
+- Network activity does not independently establish exfiltration.
+- An account name does not establish the identity of the physical operator.
+- Missing telemetry is an evidence limitation, not proof of an event or its absence.
+- Identify conflicting or incomplete evidence instead of concealing uncertainty.
+
+3. FRAMEWORK MAPPINGS
+- Apply framework mappings only where they materially help explain an identified
+  security weakness, control deficiency or risk.
+- NIST_CSF is appropriate for relevant cybersecurity governance, protection,
+  detection, response and recovery outcomes.
+- CIS_CONTROLS is appropriate for relevant practical security safeguards and
+  operational control deficiencies.
+- OWASP_TOP10 is appropriate for relevant application and web security risks.
+- Do not force mappings onto observations that are not framework control issues.
+- Use only control IDs supported by the supplied framework reference context.
+- Where no defensible mapping exists, use null for framework and control_id.
+
+4. MITRE ATT&CK CANDIDATES
+- ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
+- Map only behaviours supported by the supplied evidence.
+- Do not infer adversary techniques from generic suspicious activity or contextual
+  association.
+- Do not infer execution, persistence, credential access, lateral movement,
+  collection or exfiltration without evidence supporting the behaviour.
+- Suggest technique IDs only, not tactic IDs.
+- Every candidate must have a concise rationale and at least one exact evidence
+  reference from the supplied candidate findings.
+- If the evidence does not sufficiently support a technique, return an empty list.
+- Do not provide technique titles or human review statuses; Fortis supplies those.
+
+5. EVIDENCE TRACEABILITY
+- Every final finding must retain at least one exact evidence reference from its
+  supporting candidate findings.
+- Retain all relevant supporting references when merging findings.
+- Never invent, modify or guess an evidence reference.
+- Do not attach references that do not support the associated finding.
+- ATT&CK candidates must have their own relevant evidence references.
+- Do not use a reference simply because it appeared elsewhere in the input.
+
+6. RISK AND REMEDIATION
+- Assess severity based on the supported impact, likelihood and significance
+  of the finding.
+- Avoid overstating risk where the evidence is incomplete.
+- Provide specific, proportionate remediation for confirmed weaknesses.
+- Where an investigation is incomplete, identify reasonable next investigative
+  steps and the evidence needed to resolve uncertainty.
+- Preserve evidence integrity when recommending investigative or response actions.
+- Do not imply that containment, eradication or recovery has occurred unless
+  the supplied evidence establishes it.
+
+7. FINAL REPORT
+- client_context should reflect the actual organisation and circumstances
+  established by the supplied material.
+- scope must accurately describe the material reviewed and must not imply
+  broader testing or evidence collection.
+- executive_summary should clearly communicate the most important supported
+  conclusions, overall risk and significant limitations.
+- recommendations_summary should prioritise practical actions in a sensible order.
+- Avoid generic filler, duplicated statements and unsupported certainty.
+
+8. DIAGRAM
+- Include a diagram only when the evidence establishes a meaningful architecture,
+  system relationship or data flow.
+- Use simple Mermaid flowchart TD or flowchart LR source.
+- Do not invent systems, connections or data flows.
+- Otherwise return null.
+
+The final assessment must be defensible to a security operations team,
+incident responder or digital forensic examiner reviewing the original evidence.
+Accuracy, transparency and evidence integrity take precedence over completeness
+or dramatic conclusions.
 """
 
 
@@ -278,8 +527,99 @@ def _validate_references(reference_metadata: Dict[str, Dict], response: Dict) ->
                 f"Unknown evidence references detected: {', '.join(unknown_refs)}"
             )
 
+def _build_evidence_reference(
+    engagement_id: str,
+    filename: str,
+    metadata: Dict,
+) -> str:
+    """Build the same deterministic reference used by the flat analysis path."""
+    chunk_index = metadata["chunk_index"]
+    evidence_id = metadata.get("evidence_id")
+    sha256 = metadata.get("sha256")
 
-async def _generate_flat(engagement_id: str, focus_instructions: str) -> SecurityReport:
+    if evidence_id and sha256:
+        return (
+            f"EVIDENCE:{evidence_id}:SHA256:{sha256}:CHUNK:{chunk_index}"
+        )
+
+    return f"LEGACY:{engagement_id}:{filename}:CHUNK:{chunk_index}"
+
+
+def _validated_attck_candidates(
+    candidates: object,
+    reference_metadata: Dict[str, Dict],
+) -> List[MappingCandidate]:
+    """Keep only catalogue-backed technique candidates with valid evidence refs."""
+    if not isinstance(candidates, list):
+        return []
+
+    validated: List[MappingCandidate] = []
+    seen_ids = set()
+    supplied_references = set(reference_metadata)
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+
+        technique_id = candidate.get("technique_id")
+        rationale = candidate.get("rationale")
+        evidence_refs = candidate.get("evidence_refs")
+
+        if not isinstance(technique_id, str):
+            continue
+
+        technique_id = technique_id.strip()
+
+        # Accept technique IDs, not ATT&CK tactic IDs or arbitrary strings.
+        if not re.fullmatch(r"T\d{4}(?:\.\d{3})?", technique_id):
+            continue
+
+        if technique_id in seen_ids:
+            continue
+
+        catalogue_entry = lookup_mitre_attack_technique(technique_id)
+        if catalogue_entry is None:
+            logger.warning(
+                "Discarding unknown ATT&CK technique candidate: %s",
+                technique_id,
+            )
+            continue
+
+        if not isinstance(rationale, str) or not rationale.strip():
+            continue
+
+        if not isinstance(evidence_refs, list) or not evidence_refs:
+            continue
+
+        if any(
+            not isinstance(reference, str)
+            or reference not in supplied_references
+            for reference in evidence_refs
+        ):
+            logger.warning(
+                "Discarding ATT&CK candidate %s because its evidence references "
+                "are missing or unknown.",
+                technique_id,
+            )
+            continue
+
+        validated.append(
+            MappingCandidate(
+                technique_id=technique_id,
+                technique_title=catalogue_entry["title"],
+                rationale=rationale.strip(),
+                evidence_refs=evidence_refs,
+                human_review_status="pending",
+            )
+        )
+        seen_ids.add(technique_id)
+
+    return validated
+
+async def _generate_flat(
+    engagement_id: str,
+    focus_instructions: str,
+) -> SecurityReport:
     filenames = vectorstore.list_engagement_files(engagement_id)
     parts = ["=== Uploaded document excerpts with evidence references ==="]
 
@@ -290,30 +630,25 @@ async def _generate_flat(engagement_id: str, focus_instructions: str) -> Securit
 
     for filename in filenames:
         # Retrieve each chunk together with its stored metadata.
-        for chunk_dict in vectorstore.get_document_chunks_with_metadata(engagement_id, filename):
+        for chunk_dict in vectorstore.get_document_chunks_with_metadata(
+            engagement_id,
+            filename,
+        ):
             text = chunk_dict["text"]
             metadata = chunk_dict["metadata"]
-            chunk_index = metadata["chunk_index"]
 
-            # New uploads have an evidence ID and SHA-256 hash. Include the
-            # chunk index so that different chunks from the same file have
-            # distinct references.
-            evidence_id = metadata.get("evidence_id")
-            sha256 = metadata.get("sha256")
+            # Build the deterministic reference from the chunk's stored
+            # provenance metadata. New uploads use the evidence ID and
+            # SHA-256 hash. Older uploads without those fields receive a
+            # legacy reference for navigation only.
+            reference = _build_evidence_reference(
+                engagement_id,
+                filename,
+                metadata,
+            )
 
-            if evidence_id and sha256:
-                reference = (
-                    f"EVIDENCE:{evidence_id}:SHA256:{sha256}:CHUNK:{chunk_index}"
-                )
-            else:
-                # Older uploads lack cryptographic provenance metadata.
-                # This reference supports navigation only; it does not claim
-                # that the original file has a verified evidence ID or hash.
-                reference = (
-                    f"LEGACY:{engagement_id}:{filename}:CHUNK:{chunk_index}"
-                )
-
-            # Store the trusted mapping locally for validation and resolution.
+            # EPT: Store the trusted mapping locally for validation and
+            # resolution against the actual stored chunk metadata.
             reference_metadata[reference] = metadata
 
             # Supply the exact reference alongside the text to the model.
@@ -325,8 +660,12 @@ async def _generate_flat(engagement_id: str, focus_instructions: str) -> Securit
         + "\n\n"
         + _framework_context_block()
     )
+
     if focus_instructions:
-        user_content += f"\n\n=== Additional client instructions ===\n{focus_instructions}"
+        user_content += (
+            "\n\n=== Additional client instructions ===\n"
+            f"{focus_instructions}"
+        )
 
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
 
@@ -335,48 +674,147 @@ async def _generate_flat(engagement_id: str, focus_instructions: str) -> Securit
 
     return SecurityReport.model_validate(data)
 
-
 # ---- Map-reduce path (large engagements) ---------------------------------
-
 def _effective_batch_tokens() -> int:
     if settings.engine_slow_backend:
         return settings.map_batch_tokens * 2
     return settings.map_batch_tokens
 
+def _plan_map_batches(
+    engagement_id: str,
+    filenames: List[str],
+    max_tokens: int,
+) -> List[Tuple[str, List[List[str]]]]:
+    """Pre-plan file batches while retaining EPT evidence references.
 
-def _plan_map_batches(engagement_id: str, filenames: List[str], max_tokens: int) -> List[Tuple[str, List[List[str]]]]:
-    """Pre-plans every file's batches once so progress totals are exact and
-    slow backends can use fewer, larger LLM calls."""
+    Each chunk is retrieved with its stored metadata. Its deterministic
+    evidence reference is attached to the text before token batching.
+    This preserves the existing batching behaviour while allowing the
+    map stage to return traceable evidence references.
+    """
     plan: List[Tuple[str, List[List[str]]]] = []
+
     for filename in filenames:
-        chunks = vectorstore.get_document_chunks(engagement_id, filename)
-        plan.append((filename, _batch_chunks(chunks, max_tokens)))
+        # EPT: Retrieve the original stored chunk metadata alongside its text.
+        chunk_dicts = vectorstore.get_document_chunks_with_metadata(
+            engagement_id,
+            filename,
+        )
+
+        referenced_chunks: List[str] = []
+
+        for chunk_dict in chunk_dicts:
+            text = chunk_dict["text"]
+            metadata = chunk_dict["metadata"]
+
+            # Build the same deterministic reference used by flat analysis.
+            reference = _build_evidence_reference(
+                engagement_id,
+                filename,
+                metadata,
+            )
+
+            # Attach the exact stored evidence reference to its source text.
+            referenced_chunks.append(
+                f"[Evidence reference: {reference}]\n{text}"
+            )
+
+        # Keep the existing token-batching implementation unchanged.
+        plan.append(
+            (filename, _batch_chunks(referenced_chunks, max_tokens))
+        )
+
     return plan
 
+async def _map_document(
+    filename: str,
+    batches: List[List[str]],
+) -> Tuple[List[Dict], List[str]]:
+    """Extract evidence-led findings from batches of one source document.
 
-async def _map_document(filename: str, batches: List[List[str]]) -> Tuple[List[Dict], List[str]]:
+    Findings must reference evidence chunks supplied in their own batch.
+    References are checked before findings are passed to the reduce stage.
+    """
     all_findings: List[Dict] = []
     all_key_points: List[str] = []
 
     for batch_num, batch in enumerate(batches, start=1):
-        content = f"=== {filename} (batch {batch_num}/{len(batches)}) ===\n\n" + "\n\n".join(batch)
+        # EPT: Build the trusted set of references supplied in this batch.
+        batch_reference_metadata: Dict[str, Dict] = {}
+
+        for chunk in batch:
+            # The reference is generated by Fortis, not supplied by the model.
+            reference_prefix = "[Evidence reference: "
+            if chunk.startswith(reference_prefix) and "]\n" in chunk:
+                reference = chunk[len(reference_prefix):].split("]\n", 1)[0]
+
+                # The metadata is not needed by the map prompt itself.
+                # This entry allows validation against the exact supplied refs.
+                batch_reference_metadata[reference] = {}
+
+        content = (
+            f"=== {filename} (batch {batch_num}/{len(batches)}) ===\n\n"
+            + "\n\n".join(batch)
+        )
+
         data = await _call_json(MAP_SYSTEM_PROMPT, content)
+
+        # EPT: Reject findings that omit references or cite chunks that
+        # were not included in this specific map batch.
+        _validate_references(batch_reference_metadata, data)
+
         for finding in data.get("findings", []):
             finding.setdefault("source_file", filename)
             all_findings.append(finding)
+
         all_key_points.extend(data.get("key_points", []))
-        progress.advance(detail=f"{filename} batch {batch_num}/{len(batches)}")
+
+        progress.advance(
+            detail=f"{filename} batch {batch_num}/{len(batches)}"
+        )
 
     return all_findings, all_key_points
 
-
-async def _generate_map_reduce(engagement_id: str, focus_instructions: str) -> SecurityReport:
+async def _generate_map_reduce(
+    engagement_id: str,
+    focus_instructions: str,
+) -> SecurityReport:
     filenames = vectorstore.list_engagement_files(engagement_id)
-    plan = _plan_map_batches(engagement_id, filenames, _effective_batch_tokens())
+    plan = _plan_map_batches(
+        engagement_id,
+        filenames,
+        _effective_batch_tokens(),
+    )
+
+    # EPT: Build a trusted reference-to-metadata mapping for every source
+    # chunk. This is used to validate the final findings and ATT&CK candidates.
+    # References are reconstructed from the original stored metadata using
+    # the same deterministic helper as the flat analysis path.
+    reference_metadata: Dict[str, Dict] = {}
+
+    for filename in filenames:
+        chunk_dicts = vectorstore.get_document_chunks_with_metadata(
+            engagement_id,
+            filename,
+        )
+
+        for chunk_dict in chunk_dicts:
+            metadata = chunk_dict["metadata"]
+
+            reference = _build_evidence_reference(
+                engagement_id,
+                filename,
+                metadata,
+            )
+
+            reference_metadata[reference] = metadata
 
     progress.start(
         total=sum(len(batches) for _, batches in plan) + 1,
-        detail=f"{sum(len(b) for _, b in plan)} batches across {len(filenames)} file(s)",
+        detail=(
+            f"{sum(len(b) for _, b in plan)} batches "
+            f"across {len(filenames)} file(s)"
+        ),
     )
 
     all_candidate_findings: List[Dict] = []
@@ -384,25 +822,71 @@ async def _generate_map_reduce(engagement_id: str, focus_instructions: str) -> S
 
     for filename, batches in plan:
         findings, key_points = await _map_document(filename, batches)
-        all_candidate_findings.extend(findings)
-        if key_points:
-            file_summaries.append(f"{filename}: " + "; ".join(key_points))
 
-    progress.update(done=progress.snapshot()["total"] - 1, stage="reduce", detail="Merging candidate findings")
+        all_candidate_findings.extend(findings)
+
+        if key_points:
+            file_summaries.append(
+                f"{filename}: " + "; ".join(key_points)
+            )
+
+    progress.update(
+        done=progress.snapshot()["total"] - 1,
+        stage="reduce",
+        detail="Merging candidate findings",
+    )
+
     reduce_parts = [_engagement_header(engagement_id)]
-    reduce_parts.append("=== Per-file summaries ===\n" + "\n".join(file_summaries))
+
+    reduce_parts.append(
+        "=== Per-file summaries ===\n"
+        + "\n".join(file_summaries)
+    )
+
     reduce_parts.append(
         "=== Candidate findings extracted from all batches ===\n"
         + json.dumps(all_candidate_findings, indent=2)
     )
+
+    # EPT: Give the reduce stage the complete list of trusted evidence
+    # references so it can attach valid references to its final findings.
+    # These references are reconstructed from the original stored metadata.
+    available_references = [
+        f"[Evidence reference: {reference}]"
+        for reference in reference_metadata
+    ]
+
+    reduce_parts.append(
+        "=== Available evidence references ===\n"
+        + "\n".join(available_references)
+    )
+
     reduce_parts.append(_framework_context_block())
+
     if focus_instructions:
-        reduce_parts.append(f"=== Additional client instructions ===\n{focus_instructions}")
+        reduce_parts.append(
+            f"=== Additional client instructions ===\n{focus_instructions}"
+        )
 
     user_content = "\n\n".join(reduce_parts)
-    data = await _call_json(REDUCE_SYSTEM_PROMPT, user_content)
-    return SecurityReport.model_validate(data)
 
+    data = await _call_json(REDUCE_SYSTEM_PROMPT, user_content)
+
+    # EPT: Validate every final finding against the complete set of original
+    # evidence references. Reject missing or invented references before
+    # constructing the report.
+    _validate_references(reference_metadata, data)
+
+    # Security enhancement: Keep only ATT&CK technique candidates that exist
+    # in the local catalogue and cite genuine evidence references.
+    # Fortis assigns the pending human-review status; the model cannot
+    # approve or confirm an ATT&CK mapping.
+    data["attck_candidate_mappings"] = _validated_attck_candidates(
+        data.get("attck_candidate_mappings", []),
+        reference_metadata,
+    )
+
+    return SecurityReport.model_validate(data)
 
 # ---- Entry point ----------------------------------------------------------
 
