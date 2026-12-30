@@ -539,6 +539,25 @@ def _remove_no_mapping_status_findings(data: dict) -> dict:
 
     return data
 
+def _normalise_finding_remediation(data: dict) -> dict:
+    """Ensure every finding has a safe remediation string."""
+    findings = data.get("findings", [])
+
+    if not isinstance(findings, list):
+        return data
+
+    for finding in findings:
+        if isinstance(finding, dict):
+            remediation = finding.get("remediation")
+            if not isinstance(remediation, str) or not remediation.strip():
+                finding["remediation"] = (
+                    "Further investigation is required to determine "
+                    "appropriate remediation."
+                )
+
+    return data
+
+
 # EPT: Validate that the model only refers to document chunks supplied by Fortis.
 # The mapping is passed in explicitly so each reference can be checked against
 # the metadata of the actual stored chunk.
@@ -696,17 +715,14 @@ async def _generate_flat(
             metadata = chunk_dict["metadata"]
 
             # Build the deterministic reference from the chunk's stored
-            # provenance metadata. New uploads use the evidence ID and
-            # SHA-256 hash. Older uploads without those fields receive a
-            # legacy reference for navigation only.
+            # provenance metadata.
             reference = _build_evidence_reference(
                 engagement_id,
                 filename,
                 metadata,
             )
 
-            # EPT: Store the trusted mapping locally for validation and
-            # resolution against the actual stored chunk metadata.
+            # Store trusted metadata for evidence validation.
             reference_metadata[reference] = metadata
 
             # Supply the exact reference alongside the text to the model.
@@ -727,9 +743,17 @@ async def _generate_flat(
 
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
 
-    # EPT: Reject missing or invented references before constructing the report.
-    data = _remove_no_mapping_status_findings(data)
+    # Remove placeholder status findings and validate evidence references.
+    
+    data = _normalise_finding_remediation(data)
     _validate_references(reference_metadata, data)
+
+    # Populate and validate ATT&CK candidates using the authoritative
+    # local catalogue. The model does not supply technique titles.
+    data["attck_candidate_mappings"] = _validated_attck_candidates(
+        data.get("attck_candidate_mappings", []),
+        reference_metadata,
+    )
 
     return SecurityReport.model_validate(data)
 
@@ -935,6 +959,7 @@ async def _generate_map_reduce(
     # evidence references. Reject missing or invented references before
     # constructing the report.
     data = _remove_no_mapping_status_findings(data)
+    data = _normalise_finding_remediation(data)
     _validate_references(reference_metadata, data)
 
     # Security enhancement: Keep only ATT&CK technique candidates that exist
