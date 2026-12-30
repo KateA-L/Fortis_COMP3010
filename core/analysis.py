@@ -148,18 +148,19 @@ CORE ANALYSIS PRINCIPLES:
 
 5. MITRE ATT&CK
 - ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
-- Only suggest a technique when the supplied evidence supports the behaviour
-  described by that technique.
-- Do not map an event to a technique merely because the technique is commonly
-  associated with similar incidents.
+- Only suggest a technique when the supplied evidence directly supports the behaviour described by that technique.
+- Do not map an event to a technique merely because the technique is commonly associated with similar incidents.
 - Distinguish observed behaviour from suspected adversary behaviour.
-- Do not infer execution, persistence, credential access, lateral movement,
-  collection or exfiltration without supporting evidence.
+- Do not infer execution, persistence, credential access, lateral movement, collection or exfiltration without supporting evidence.
+- Network traffic, HTTPS connections, data volumes, USB connections and recent-file records must not independently be treated as proof of adversary activity or file transfer.
+- Do not infer tool transfer, exfiltration, command execution or command and control from network traffic alone.
+- Verify every proposed technique ID against the supplied MITRE ATT&CK catalogue. The technique ID must be valid and must correspond to the correct technique.
 - Suggest technique IDs only, not tactic IDs.
-- Every candidate must include a concise rationale and at least one exact
-  supporting evidence reference.
+- Every candidate must include a concise rationale and at least one exact supporting evidence reference.
 - If no technique is sufficiently supported, return an empty list.
+- Never create a finding titled "No MITRE ATT&CK Mapping".
 - Do not supply technique titles or human review statuses. Fortis adds these.
+- State that no ATT&CK mapping is justified in the report narrative or executive summary when the candidate list is empty.
 
 6. INVESTIGATIVE VALUE AND RECOMMENDATIONS
 - Remediation should address the actual weakness or risk identified.
@@ -179,6 +180,13 @@ CORE ANALYSIS PRINCIPLES:
 - Never invent, modify, abbreviate or guess evidence references.
 - Include only references that genuinely support the associated finding.
 - Do not attach unrelated references simply to increase apparent evidence coverage.
+- Evidence references must be copied verbatim from the supplied
+  [Evidence reference: ...] labels.
+- Never use a filename, evidence ID alone, or shortened reference
+  as an evidence_refs value.
+- Never construct or reconstruct an evidence reference.
+- If the exact supplied reference cannot be identified, do not
+  invent one.
 
 8. REPORT QUALITY
 - client_context should explain the organisation and relevant circumstances
@@ -259,8 +267,10 @@ ANALYSIS RULES:
    the excerpts.
 
 10. Every finding must include at least one exact evidence reference supplied
-    in this batch. Use only the references actually provided. Never invent,
-    modify or guess a reference.
+    in this batch. Copy the complete reference verbatim from the supplied
+    [Evidence reference: ...] label. Never use a filename, evidence ID alone,
+    or shortened reference. Never construct or reconstruct a reference.
+    If the exact reference cannot be identified, do not invent one.
 
 11. Use the supplied filename as source_file.
 
@@ -353,18 +363,21 @@ REQUIRED JSON STRUCTURE:
 - Use only control IDs supported by the supplied framework reference context.
 - Where no defensible mapping exists, use null for framework and control_id.
 
-4. MITRE ATT&CK CANDIDATES
+4. MITRE ATT&CK
 - ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
-- Map only behaviours supported by the supplied evidence.
-- Do not infer adversary techniques from generic suspicious activity or contextual
-  association.
-- Do not infer execution, persistence, credential access, lateral movement,
-  collection or exfiltration without evidence supporting the behaviour.
+- Only suggest a technique when the supplied evidence directly supports the behaviour described by that technique.
+- Do not map an event to a technique merely because the technique is commonly associated with similar incidents.
+- Distinguish observed behaviour from suspected adversary behaviour.
+- Do not infer execution, persistence, credential access, lateral movement, collection or exfiltration without supporting evidence.
+- Network traffic, HTTPS connections, data volumes, USB connections and recent-file records must not independently be treated as proof of adversary activity or file transfer.
+- Do not infer tool transfer, exfiltration, command execution or command and control from network traffic alone.
+- Verify every proposed technique ID against the supplied MITRE ATT&CK catalogue. The technique ID must be valid and must correspond to the correct technique.
 - Suggest technique IDs only, not tactic IDs.
-- Every candidate must have a concise rationale and at least one exact evidence
-  reference from the supplied candidate findings.
-- If the evidence does not sufficiently support a technique, return an empty list.
-- Do not provide technique titles or human review statuses; Fortis supplies those.
+- Every candidate must include a concise rationale and at least one exact supporting evidence reference.
+- If no technique is sufficiently supported, return an empty list.
+- Never create a finding titled "No MITRE ATT&CK Mapping".
+- Do not supply technique titles or human review statuses. Fortis adds these.
+- State that no ATT&CK mapping is justified in the report narrative or executive summary when the candidate list is empty.
 
 5. EVIDENCE TRACEABILITY
 - Every final finding must retain at least one exact evidence reference from its
@@ -374,6 +387,13 @@ REQUIRED JSON STRUCTURE:
 - Do not attach references that do not support the associated finding.
 - ATT&CK candidates must have their own relevant evidence references.
 - Do not use a reference simply because it appeared elsewhere in the input.
+- Evidence references must be copied verbatim from the supplied
+  [Evidence reference: ...] labels.
+- Never use a filename, evidence ID alone, or shortened reference
+  as an evidence_refs value.
+- Never construct or reconstruct an evidence reference.
+- If the exact supplied reference cannot be identified, do not
+  invent one.
 
 6. RISK AND REMEDIATION
 - Assess severity based on the supported impact, likelihood and significance
@@ -500,32 +520,70 @@ def _parse_json_response(text: str) -> Dict:
 
 # ---- Flat path (small engagements) --------------------------------------
 
+def _remove_no_mapping_status_findings(data: dict) -> dict:
+    """Keep ATT&CK status messages out of evidence-backed findings."""
+    findings = data.get("findings", [])
+
+    if not isinstance(findings, list):
+        return data
+
+    data["findings"] = [
+        finding
+        for finding in findings
+        if not (
+            isinstance(finding, dict)
+            and finding.get("title", "").strip().casefold()
+            == "no mitre attack mapping"
+        )
+    ]
+
+    return data
 
 # EPT: Validate that the model only refers to document chunks supplied by Fortis.
 # The mapping is passed in explicitly so each reference can be checked against
 # the metadata of the actual stored chunk.
 def _validate_references(reference_metadata: Dict[str, Dict], response: Dict) -> None:
-    """Reject findings that contain missing or unknown evidence references."""
+    """Validate and resolve evidence references against supplied chunks."""
     supplied_references = set(reference_metadata)
 
     for finding in response.get("findings", []):
         refs = finding.get("evidence_refs")
 
-        # Every finding must identify at least one supporting chunk.
         if not isinstance(refs, list) or not refs:
             raise ValueError(
                 f"Finding '{finding.get('title', 'Untitled')}' has no evidence references."
             )
 
-        # Check that every reference is a string supplied by Fortis.
         if any(not isinstance(ref, str) for ref in refs):
             raise ValueError("A finding contains an invalid evidence reference.")
 
-        unknown_refs = set(refs) - supplied_references
-        if unknown_refs:
+        resolved_refs = []
+
+        for ref in refs:
+            if ref in supplied_references:
+                resolved_refs.append(ref)
+                continue
+
+            # Resolve a genuine evidence UUID only when it identifies
+            # exactly one supplied chunk.
+            if ref.startswith("EVIDENCE:") and ":SHA256:" not in ref:
+                evidence_id = ref.removeprefix("EVIDENCE:")
+
+                matches = [
+                    full_ref
+                    for full_ref in supplied_references
+                    if full_ref.startswith(f"EVIDENCE:{evidence_id}:SHA256:")
+                ]
+
+                if len(matches) == 1:
+                    resolved_refs.append(matches[0])
+                    continue
+
             raise ValueError(
-                f"Unknown evidence references detected: {', '.join(unknown_refs)}"
+                f"Unknown evidence reference detected: {ref}"
             )
+
+        finding["evidence_refs"] = resolved_refs
 
 def _build_evidence_reference(
     engagement_id: str,
@@ -670,6 +728,7 @@ async def _generate_flat(
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
 
     # EPT: Reject missing or invented references before constructing the report.
+    data = _remove_no_mapping_status_findings(data)
     _validate_references(reference_metadata, data)
 
     return SecurityReport.model_validate(data)
@@ -875,6 +934,7 @@ async def _generate_map_reduce(
     # EPT: Validate every final finding against the complete set of original
     # evidence references. Reject missing or invented references before
     # constructing the report.
+    data = _remove_no_mapping_status_findings(data)
     _validate_references(reference_metadata, data)
 
     # Security enhancement: Keep only ATT&CK technique candidates that exist

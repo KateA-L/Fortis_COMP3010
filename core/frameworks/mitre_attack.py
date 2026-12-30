@@ -56,5 +56,13 @@ def lookup_mitre_attack_technique(
 
 
 def validate_mitre_attack_id(technique_id: str) -> bool:
-    """Return True only when the ID exists in the local catalogue."""
+    """Return True only when the ID is a valid ATT&CK technique."""
+    if not isinstance(technique_id, str):
+        return False
+
+    technique_id = technique_id.strip()
+
+    if not technique_id.startswith("T"):
+        return False
+
     return lookup_mitre_attack_technique(technique_id) is not None

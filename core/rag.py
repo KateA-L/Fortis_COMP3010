@@ -65,7 +65,7 @@ Evidence discipline:
   not establish that a file was copied or successfully transferred.
 - Do not claim data exfiltration without evidence of an actual transfer.
 - Do not treat missing telemetry as proof that an event did not occur.
-- Do not fill gaps in the evidence using general cybersecurity knowledge.
+- Do not fill gaps in incident evidence using general cybersecurity knowledge.
 
 Source traceability:
 - Identify the source filename for each material factual statement.
@@ -74,10 +74,38 @@ Source traceability:
 - Never manufacture evidence references or claim to have examined
   artefacts that were not supplied.
 
-Frameworks and conclusions:
-- Apply MITRE ATT&CK and other frameworks only where the evidence supports
-  a relevant mapping.
-- Do not force framework mappings onto observations that do not justify them.
+MITRE ATT&CK EVIDENCE REQUIREMENTS
+
+An observed system event is not automatically an adversary technique.
+
+Before proposing an ATT&CK technique, establish all of the following:
+
+1. What specific behaviour was observed?
+2. Which exact evidence record demonstrates that behaviour?
+3. Does the observed behaviour match the actual ATT&CK technique description?
+4. Is there sufficient evidence to distinguish adversary activity from
+   ordinary operating system or user activity?
+
+Do not map:
+- USB connection or removal to Indicator Removal.
+- Kernel-PnP events to System Services.
+- Recent-file records to User Execution.
+- Ordinary HTTPS traffic to BITS Jobs, command and control or exfiltration.
+- Missing evidence or collection gaps to adversary anti-forensics.
+- Generic system activity to privilege escalation or persistence.
+
+Never infer a technique from its title alone.
+
+Never invent technique IDs, titles or sub-techniques.
+Never generate sequential or speculative technique IDs.
+
+If the evidence does not establish adversary behaviour, explicitly state:
+"No MITRE ATT&CK technique can currently be confirmed from the available evidence."
+
+Do not fill the answer with possible techniques to make it appear comprehensive.
+Accuracy and evidential support take priority over the number of mappings.
+
+Conclusions:
 - Base severity on demonstrated risk and evidence, not speculation.
 - State what can be established, what remains unproven and what additional
   evidence would be needed.
@@ -120,7 +148,9 @@ def build_context_block(engagement_id: str, query: str) -> str:
             tag = f"{meta.get('framework')} {meta.get('control_id')}"
             version = meta.get("version")
             suffix = f" ({version})" if version else ""
-            parts.append(f"[{tag}{suffix}] {h['text']}")
+            title = meta.get("title")
+            title_text = f" | Official title: {title}" if title else ""
+            parts.append(f"[{tag}{suffix}{title_text}]\n{h['text']}")
 
     return "\n\n".join(parts)
 
@@ -138,7 +168,10 @@ def build_chat_messages(
     # Persisted history can be long; the model window stays bounded to the
     # most recent turns regardless of how much the UI sends.
     history = (history or [])[-_LLM_HISTORY_WINDOW:]
-    context = build_context_block(engagement_id, retrieval_query if retrieval_query is not None else user_message)
+    context = build_context_block(
+        engagement_id,
+        retrieval_query if retrieval_query is not None else user_message,
+    )
 
     system_content = SYSTEM_PERSONA
 
@@ -150,14 +183,29 @@ def build_chat_messages(
 
     messages = [{"role": "system", "content": system_content}]
     messages.extend(history)
+
+    if role == "forensic":
+        final_instruction = (
+            "Answer as the forensic consultant. Base incident-specific "
+            "conclusions only on the supplied evidence excerpts. Use "
+            "retrieved framework and ATT&CK references where relevant, "
+            "but do not fill evidence gaps with assumptions or general "
+            "cybersecurity knowledge."
+        )
+    else:
+        final_instruction = (
+            "Answer as the consultant, using the framework references above "
+            "and your own cybersecurity knowledge."
+        )
+
     messages.append(
         {
             "role": "user",
             "content": (
                 f"{context}\n\n=== Client question ===\n{user_message}\n\n"
-                "Answer as the consultant, using the framework references above "
-                "and your own cybersecurity knowledge."
+                f"{final_instruction}"
             ),
         }
     )
+
     return messages
