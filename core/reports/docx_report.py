@@ -44,7 +44,9 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
     p.add_run("Overall Risk Rating: ").bold = True
     run = p.add_run(report.overall_risk_rating)
     run.bold = True
-    run.font.color.rgb = SEVERITY_COLORS.get(report.overall_risk_rating, RGBColor(0, 0, 0))
+    run.font.color.rgb = SEVERITY_COLORS.get(
+        report.overall_risk_rating, RGBColor(0, 0, 0)
+    )
 
     doc.add_heading("4. Findings Overview", level=1)
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -59,8 +61,12 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
 
     sorted_findings = sorted(
         report.findings,
-        key=lambda f: SEVERITY_ORDER.index(f.severity) if f.severity in SEVERITY_ORDER else 99,
+        key=lambda f: (
+            SEVERITY_ORDER.index(f.severity)
+            if f.severity in SEVERITY_ORDER else 99
+        ),
     )
+
     table = doc.add_table(rows=1, cols=5)
     table.style = "Table Grid"
     header = table.rows[0].cells
@@ -69,6 +75,7 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
     header[2].text = "Severity"
     header[3].text = "Framework / Control"
     header[4].text = "Source"
+
     for row_cells in header:
         for paragraph in row_cells.paragraphs:
             for run in paragraph.runs:
@@ -81,29 +88,45 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
         for i, finding in enumerate(sorted_findings, start=1):
             row = table.add_row()
             row.cells[0].text = str(i)
-            row.cells[1].text = finding.title[:60] if len(finding.title) > 60 else finding.title
+            row.cells[1].text = (
+                finding.title[:60]
+                if len(finding.title) > 60 else finding.title
+            )
             sev_cell = row.cells[2]
             sev_cell.text = finding.severity
+
             for paragraph in sev_cell.paragraphs:
                 for run in paragraph.runs:
-                    run.font.color.rgb = SEVERITY_COLORS.get(finding.severity, RGBColor(0, 0, 0))
+                    run.font.color.rgb = SEVERITY_COLORS.get(
+                        finding.severity, RGBColor(0, 0, 0)
+                    )
+
             if finding.framework and finding.control_id:
-                row.cells[3].text = f"{finding.framework} — {finding.control_id}"
+                row.cells[3].text = (
+                    f"{finding.framework} — {finding.control_id}"
+                )
             else:
                 row.cells[3].text = "—"
+
             row.cells[4].text = finding.source_file or "—"
 
     doc.add_heading("5. Findings", level=1)
+
     if not sorted_findings:
-        doc.add_paragraph("No findings were identified in the reviewed material.")
+        doc.add_paragraph(
+            "No findings were identified in the reviewed material."
+        )
 
     for i, finding in enumerate(sorted_findings, start=1):
-        h = doc.add_heading(f"5.{i} {finding.title}", level=2)
+        doc.add_heading(f"5.{i} {finding.title}", level=2)
+
         sev_p = doc.add_paragraph()
         sev_p.add_run("Severity: ").bold = True
         sev_run = sev_p.add_run(finding.severity)
         sev_run.bold = True
-        sev_run.font.color.rgb = SEVERITY_COLORS.get(finding.severity, RGBColor(0, 0, 0))
+        sev_run.font.color.rgb = SEVERITY_COLORS.get(
+            finding.severity, RGBColor(0, 0, 0)
+        )
 
         if finding.source_file:
             src_p = doc.add_paragraph()
@@ -113,13 +136,21 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
         if finding.framework and finding.control_id:
             fw_p = doc.add_paragraph()
             fw_p.add_run("Framework Mapping: ").bold = True
-            fw_p.add_run(f"{finding.framework} — {finding.control_id}")
+            fw_p.add_run(
+                f"{finding.framework} — {finding.control_id}"
+            )
 
         doc.add_paragraph("Description:", style="Intense Quote")
         doc.add_paragraph(finding.description)
 
         doc.add_paragraph("Evidence:", style="Intense Quote")
         doc.add_paragraph(finding.evidence)
+
+        # Evidence traceability
+        if finding.evidence_refs:
+            refs_p = doc.add_paragraph()
+            refs_p.add_run("Evidence references: ").bold = True
+            refs_p.add_run(", ".join(finding.evidence_refs))
 
         doc.add_paragraph("Remediation:", style="Intense Quote")
         doc.add_paragraph(finding.remediation)
@@ -130,12 +161,56 @@ def render_docx(report: SecurityReport, output_path: str) -> str:
     for rec in report.recommendations_summary:
         doc.add_paragraph(rec, style="List Bullet")
 
+    # MITRE ATT&CK candidate mappings
+    doc.add_heading("7. MITRE ATT&CK Candidate Mappings", level=1)
+    doc.add_paragraph(
+        "The mappings below are candidates for analyst review, "
+        "not confirmed attribution. A technique should only be accepted "
+        "when the cited evidence supports its behaviour."
+    )
+
+    if report.attck_candidate_mappings:
+        for candidate in report.attck_candidate_mappings:
+            mapping_p = doc.add_paragraph(style="List Bullet")
+            mapping_p.add_run(
+                f"{candidate.technique_id} — "
+                f"{candidate.technique_title}"
+            ).bold = True
+
+            doc.add_paragraph(
+                f"Rationale: {candidate.rationale}"
+            )
+
+            evidence_refs = (
+                ", ".join(candidate.evidence_refs)
+                if candidate.evidence_refs
+                else "None supplied"
+            )
+            doc.add_paragraph(
+                f"Evidence references: {evidence_refs}"
+            )
+
+            doc.add_paragraph(
+                f"Review status: {candidate.human_review_status}"
+            )
+    else:
+        doc.add_paragraph(
+            "No ATT&CK candidate mappings were proposed "
+            "from the reviewed evidence."
+        )
+
+    # Architecture diagram
     if report.diagram and is_valid_mermaid(report.diagram):
         doc.add_page_break()
-        doc.add_heading("7. Architecture Diagram (Mermaid source)", level=1)
+        doc.add_heading(
+            "8. Architecture Diagram (Mermaid source)",
+            level=1,
+        )
+
         for line in report.diagram.splitlines():
             p = doc.add_paragraph(line)
             p.style = "No Spacing"
+
             for run in p.runs:
                 run.font.name = "Courier New"
                 run.font.size = Pt(9)

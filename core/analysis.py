@@ -148,16 +148,18 @@ CORE ANALYSIS PRINCIPLES:
 
 5. MITRE ATT&CK
 - ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
-- Only suggest a technique when the supplied evidence directly supports the behaviour described by that technique.
-- Do not map an event to a technique merely because the technique is commonly associated with similar incidents.
-- Distinguish observed behaviour from suspected adversary behaviour.
+- Only suggest a technique when the supplied evidence directly supports a specific, observable behaviour described by that technique.
+- Each candidate must cite one or more exact evidence references that collectively support the behaviour.
+- The rationale must explain how the referenced evidence supports the proposed technique.
+- Do not map an event merely because the technique is commonly associated with similar incidents.
+- Do not include candidates based on suspicion, circumstantial evidence or unsupported interpretation.
 - Do not infer execution, persistence, credential access, lateral movement, collection or exfiltration without supporting evidence.
 - Network traffic, HTTPS connections, data volumes, USB connections and recent-file records must not independently be treated as proof of adversary activity or file transfer.
 - Do not infer tool transfer, exfiltration, command execution or command and control from network traffic alone.
 - Verify every proposed technique ID against the supplied MITRE ATT&CK catalogue. The technique ID must be valid and must correspond to the correct technique.
 - Suggest technique IDs only, not tactic IDs.
 - Every candidate must include a concise rationale and at least one exact supporting evidence reference.
-- If no technique is sufficiently supported, return an empty list.
+- If no technique is sufficiently supported, return an empty attck_candidate_mappings array.
 - Never create a finding titled "No MITRE ATT&CK Mapping".
 - Do not supply technique titles or human review statuses. Fortis adds these.
 - State that no ATT&CK mapping is justified in the report narrative or executive summary when the candidate list is empty.
@@ -365,16 +367,20 @@ REQUIRED JSON STRUCTURE:
 
 4. MITRE ATT&CK
 - ATT&CK mappings are optional candidate suggestions, not confirmed conclusions.
-- Only suggest a technique when the supplied evidence directly supports the behaviour described by that technique.
-- Do not map an event to a technique merely because the technique is commonly associated with similar incidents.
-- Distinguish observed behaviour from suspected adversary behaviour.
+- Only suggest a technique when the supplied evidence directly supports a specific, observable behaviour described by that technique.
+- Reassess every candidate against the complete supplied evidence, rather than accepting a mapping simply because an earlier batch proposed it.
+- Each candidate must cite one or more exact evidence references that collectively support the behaviour.
+- The rationale must explain how the referenced evidence supports the proposed technique.
+- Remove candidates that rely on suspicion, circumstantial evidence or unsupported interpretation.
+- Remove candidates whose evidence references are missing, invalid or do not support the proposed behaviour.
+- Do not map an event merely because the technique is commonly associated with similar incidents.
 - Do not infer execution, persistence, credential access, lateral movement, collection or exfiltration without supporting evidence.
 - Network traffic, HTTPS connections, data volumes, USB connections and recent-file records must not independently be treated as proof of adversary activity or file transfer.
 - Do not infer tool transfer, exfiltration, command execution or command and control from network traffic alone.
 - Verify every proposed technique ID against the supplied MITRE ATT&CK catalogue. The technique ID must be valid and must correspond to the correct technique.
 - Suggest technique IDs only, not tactic IDs.
 - Every candidate must include a concise rationale and at least one exact supporting evidence reference.
-- If no technique is sufficiently supported, return an empty list.
+- If no candidates remain after validation, return an empty attck_candidate_mappings array.
 - Never create a finding titled "No MITRE ATT&CK Mapping".
 - Do not supply technique titles or human review statuses. Fortis adds these.
 - State that no ATT&CK mapping is justified in the report narrative or executive summary when the candidate list is empty.
