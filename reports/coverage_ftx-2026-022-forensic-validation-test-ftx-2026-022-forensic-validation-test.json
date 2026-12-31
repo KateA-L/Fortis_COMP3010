@@ -1,0 +1,142 @@
+{
+  "diagnostic": "Fortis evidence coverage",
+  "created_utc": "2026-12-31T00:55:27.448805+00:00",
+  "engagement_id": "ftx-2026-022-forensic-validation-test-ftx-2026-022-forensic-validation-test",
+  "mode": "offline_inventory",
+  "status": "completed",
+  "evidence_inventory": {
+    "registered_files": 12,
+    "retrieved_files": 12,
+    "retrieval_failures": [],
+    "total_chunks": 12,
+    "chunks_by_file": {
+      "01_initial_incident_report.txt": 1,
+      "02_acquisition_notes.txt": 1,
+      "03_security_logon_events.csv": 1,
+      "04_usb_device_events.csv": 1,
+      "05_recent_file_records.csv": 1,
+      "06_file_system_metadata.csv": 1,
+      "07_endpoint_process_events.csv": 1,
+      "08_network_activity_summary.txt": 1,
+      "09_interview_summary.txt": 1,
+      "10_evidence_gaps.txt": 1,
+      "MANIFEST_SHA256.csv": 1,
+      "README.txt": 1
+    },
+    "distinct_evidence_references": 12,
+    "duplicate_evidence_references": [],
+    "metadata_errors": [],
+    "total_text_tokens_estimate": 2469,
+    "hierarchical_threshold_tokens": 5000,
+    "analysis_path_selected": "flat",
+    "map_batch_token_limit": null,
+    "map_batches_planned": 0,
+    "batch_plan": [],
+    "reference_inventory": {
+      "EVIDENCE:73b0a02c-6c9e-46c7-9fae-a59b504b3075:SHA256:b1cfee3ae72912e6721723c9b96b5698e4d3bc8a9483c26f24c24a52c65b8eca:CHUNK:0": {
+        "filename": "01_initial_incident_report.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 701,
+        "tokens_estimate": 175
+      },
+      "EVIDENCE:341a4720-b096-46d4-9805-4f1eb9749e43:SHA256:ae1093fe717fcf11446925f04a0e5ad3dee93927f5f4ed8832f6d286a4a1128e:CHUNK:0": {
+        "filename": "02_acquisition_notes.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 674,
+        "tokens_estimate": 168
+      },
+      "EVIDENCE:29906c44-ddd0-4b75-9ad0-9e7e80ff8e4d:SHA256:8fd9848f5f53ad57d2da2572ec13a2b280c199e35d7ed3ad56eb1951ad377e59:CHUNK:0": {
+        "filename": "03_security_logon_events.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 835,
+        "tokens_estimate": 208
+      },
+      "EVIDENCE:43b44c2d-4027-46e0-8ac5-5a294a2f3a57:SHA256:d5afa06bc75c622931d9bac51f36c9a827d9dee26e718399e1b8fe234b85a8f9:CHUNK:0": {
+        "filename": "04_usb_device_events.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 972,
+        "tokens_estimate": 243
+      },
+      "EVIDENCE:9a92a2af-cb30-4180-9a73-5a5cae56ec32:SHA256:d1267f0b0d290318ddbb37c97644e4b0bf802b7e73d3b819cdcfcf53dc548e80:CHUNK:0": {
+        "filename": "05_recent_file_records.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 742,
+        "tokens_estimate": 185
+      },
+      "EVIDENCE:65540898-666a-446a-bf0c-2c127d103842:SHA256:0025cb6f735ee40461317c03d9088f2da6b17821ba517be9a18f6c79201c2e0e:CHUNK:0": {
+        "filename": "06_file_system_metadata.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 712,
+        "tokens_estimate": 178
+      },
+      "EVIDENCE:14ae6b4e-64c5-4bb8-bfec-b71e17d2d212:SHA256:ff13d21721ab34413e5706c7f91d24b279682d2c455e24ee0b26647425b7e393:CHUNK:0": {
+        "filename": "07_endpoint_process_events.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 970,
+        "tokens_estimate": 242
+      },
+      "EVIDENCE:80364805-0248-4fe1-b187-95c433c23b18:SHA256:dc83e360f060308e2f31fdae78af32e7cddd8d3668612da7f85bb2040cfe7d36:CHUNK:0": {
+        "filename": "08_network_activity_summary.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 581,
+        "tokens_estimate": 145
+      },
+      "EVIDENCE:e2e6fce5-8538-410d-860a-a66322a390f0:SHA256:1ac299bea702ac94cf6bde4f1a2590a5bd8ce93476ab903ed69fe1bff3d57de2:CHUNK:0": {
+        "filename": "09_interview_summary.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 570,
+        "tokens_estimate": 142
+      },
+      "EVIDENCE:0a9a96e2-2e36-48ce-b81c-573963ca8052:SHA256:64ebc71d327b4ae0e6d73a813b3ec3fdb0c1350bd95215a20c974307854dad16:CHUNK:0": {
+        "filename": "10_evidence_gaps.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 1077,
+        "tokens_estimate": 269
+      },
+      "EVIDENCE:1121b35e-8dd5-409c-a701-43236642075f:SHA256:a0c8f020b35dca0f8b176caa42aed9a6c7f050c1e97296135ddf8cb3c445cfcc:CHUNK:0": {
+        "filename": "MANIFEST_SHA256.csv",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 1147,
+        "tokens_estimate": 286
+      },
+      "EVIDENCE:716c4dc1-fb48-428b-985e-2205b1f50cbf:SHA256:1aadb62710a3e656419dd125ba99796854fb755df9deac51c21d95dd461c99b5:CHUNK:0": {
+        "filename": "README.txt",
+        "chunk_index": 0,
+        "evidence_id_present": true,
+        "sha256_present": true,
+        "characters": 914,
+        "tokens_estimate": 228
+      }
+    }
+  },
+  "model_run": null,
+  "interpretation_notes": [
+    "Offline mode does not call the LLM and cannot measure model-produced findings.",
+    "The batch plan shows which source chunks are prepared for map calls; it does not prove model comprehension.",
+    "A file without a final finding reference is not automatically missed; it may provide context, corroboration or limitations.",
+    "Finding count is not expected to equal evidence-file count.",
+    "Use --run-model only when the selected local model is available and loadable."
+  ]
+}

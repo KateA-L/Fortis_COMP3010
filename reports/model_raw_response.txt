@@ -1,0 +1,9 @@
+{
+  "reviews": [
+    {
+      "technique_id": "T1190",
+      "supported": false,
+      "reason": "The cited evidence does not demonstrate the required behaviour. It only provides forensic acquisition notes and does not show any attempt to exploit a weakness in the system to initially access the network."
+    }
+  ]
+}

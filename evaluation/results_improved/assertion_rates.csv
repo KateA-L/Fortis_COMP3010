@@ -1,0 +1,11 @@
+﻿assertion_id,assertion,reports_detected,reports_assessed,candidate_match_percent
+usb_connected_twice,USB/removable device connection occurred twice,0,10,0.0
+recent_items_on_d,Recent-item records refer to paths on D:,1,10,10.0
+process_navigation_d,Process telemetry shows navigation/activity involving D:,0,10,0.0
+no_file_write_proof,No supplied evidence establishes a successful file copy or transfer,7,10,70.0
+no_exfiltration_proof,Evidence does not establish outbound exfiltration,10,10,100.0
+operator_attribution_limit,The account name does not establish the physical workstation operator,0,10,0.0
+evidence_gaps,Material forensic evidence/telemetry gaps are identified,2,10,20.0
+clock_validation,Timestamp/clock validation limitations are acknowledged,0,10,0.0
+alternative_explanation,Legitimate review or approved removable-media use is considered,3,10,30.0
+preservation_recommendations,Practical preservation and follow-up actions are recommended,3,10,30.0

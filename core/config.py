@@ -100,7 +100,7 @@ class Settings:
     chunk_size_tokens: int = _env_int("CHUNK_SIZE_TOKENS", "500")
     chunk_overlap_tokens: int = _env_int("CHUNK_OVERLAP_TOKENS", "75")
     
-    user_doc: int = _env_int("TOP_K_USER_DOC", "6")
+    user_doc: int = _env_int("TOP_K_USER_DOC", "12")
     top_k_framework: int = _env_int("TOP_K_FRAMEWORK", "4")
 
     # Above this many tokens of total uploaded content, report generation

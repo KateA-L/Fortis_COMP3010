@@ -132,6 +132,62 @@ CORE ANALYSIS PRINCIPLES:
   potentially have serious consequences.
 - Explain the reasoning behind material risk assessments.
 
+SYSTEMATIC EVIDENCE COVERAGE
+
+- Review every supplied evidence excerpt before deciding which findings to
+  include. Do not base the assessment solely on the most prominent or
+  apparently suspicious documents.
+
+- Consider the contribution of each source independently, including incident
+  reports, event logs, device records, network summaries, file-system
+  artefacts, interviews and evidence-gap documentation where supplied.
+
+- Identify distinct, materially relevant observations across the complete
+  evidence set. Do not overlook an observation simply because another
+  document describes a related event.
+
+- Consolidate observations when they describe the same underlying event or
+  issue, but retain separate findings where they establish genuinely
+  different events, risks or investigative limitations.
+
+- Include significant evidence limitations and unresolved questions where
+  they materially affect the investigation's conclusions.
+
+- Do not create one finding per document, and do not manufacture findings
+  merely to increase source coverage. A document may legitimately support
+  another finding, provide context, or contain no independently reportable
+  observation.
+
+- Before returning the assessment, check that every supplied evidence source
+  has been considered and that no distinct, material observation has been
+  omitted.
+  
+EVIDENCE COVERAGE REVIEW BEFORE FINAL OUTPUT
+
+Before producing the final JSON, internally assess each supplied evidence
+source and identify:
+
+- The main factual observations it contains.
+- Whether it supports an existing finding.
+- Whether it supports a distinct finding.
+- Whether it provides important context, corroboration or a limitation.
+- Whether it contains no independently reportable observation.
+
+Ensure that material observations from different evidence sources are
+represented in the final assessment, either in a relevant finding,
+its supporting evidence, the executive summary or the recommendations.
+
+Where multiple documents establish the same conclusion, consolidate them
+and retain their relevant evidence references.
+
+Do not create findings solely to represent individual documents.
+
+Do not omit material evidence limitations or contradictory observations
+merely because they do not establish a security incident.
+
+Ensure that recommendations identify practical investigative or security
+actions rather than generic instructions to review or secure evidence.
+
 4. FRAMEWORK SELECTION
 - Use the most relevant framework only where the evidence supports a meaningful
   mapping.
@@ -434,7 +490,47 @@ incident responder or digital forensic examiner reviewing the original evidence.
 Accuracy, transparency and evidence integrity take precedence over completeness
 or dramatic conclusions.
 """
+ATTCK_REVIEW_SYSTEM_PROMPT = """You are an independent MITRE ATT&CK
+mapping reviewer.
 
+Your task is to assess proposed ATT&CK technique candidates against
+the actual cited evidence and the official technique information supplied.
+
+Return JSON ONLY in this format:
+
+{
+  "reviews": [
+    {
+      "technique_id": "string",
+      "supported": true,
+      "reason": "string"
+    }
+  ]
+}
+
+For each candidate:
+
+1. Check the official technique title and description.
+2. Read every cited evidence excerpt.
+3. Determine whether those excerpts demonstrate the behaviour
+   described by the technique.
+4. Do not accept a candidate merely because its rationale repeats
+   words from the technique title or description.
+5. Do not infer behaviour from generic suspicious activity,
+   contextual association or an evidence gap.
+6. Reject candidates where the cited evidence does not demonstrate
+   the required behaviour.
+7. Do not treat a valid evidence reference as proof that the
+   technique occurred.
+8. Preserve a candidate only when the cited evidence provides
+   a defensible basis for the behaviour.
+9. If evidence is ambiguous or insufficient, set supported to false.
+10. Do not invent additional evidence or references.
+
+A candidate's rationale is a claim to be tested, not proof.
+
+An empty review list is acceptable when no candidates are supplied.
+"""
 
 def _token_count(text: str) -> int:
     return count_tokens(text)
@@ -499,10 +595,20 @@ async def _call_json(system_prompt: str, user_content: str) -> Dict:
 
 async def _call_json_once(system_prompt: str, user_content: str) -> Dict:
     raw = await chat(
-        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
         temperature=0.1,
         json_mode=True,
     )
+
+    from pathlib import Path
+
+    debug_path = Path("reports") / "model_raw_response.txt"
+    debug_path.parent.mkdir(parents=True, exist_ok=True)
+    debug_path.write_text(raw, encoding="utf-8")
+
     return _parse_json_response(raw)
 
 
@@ -539,7 +645,7 @@ def _remove_no_mapping_status_findings(data: dict) -> dict:
         if not (
             isinstance(finding, dict)
             and finding.get("title", "").strip().casefold()
-            == "no mitre attack mapping"
+            in {"no mitre att&ck mapping", "no mitre attack mapping"}
         )
     ]
 
@@ -585,6 +691,11 @@ def _validate_references(reference_metadata: Dict[str, Dict], response: Dict) ->
         resolved_refs = []
 
         for ref in refs:
+            # Normalise the EVIDENCE prefix only.
+            # Keep the UUID, SHA-256 hash and chunk index unchanged.
+            if ref[:8].casefold() == "evidence":
+                ref = "EVIDENCE" + ref[8:]
+
             if ref in supplied_references:
                 resolved_refs.append(ref)
                 continue
@@ -699,6 +810,77 @@ def _validated_attck_candidates(
 
     return validated
 
+async def _review_attck_candidates(
+    candidates: object,
+    reference_metadata: Dict[str, Dict],
+) -> List[MappingCandidate]:
+    """Independently review ATT&CK candidates against their cited evidence."""
+
+    validated = _validated_attck_candidates(
+        candidates,
+        reference_metadata,
+    )
+
+    if not validated:
+        return []
+
+    review_items = []
+
+    for candidate in validated:
+        catalogue_entry = lookup_mitre_attack_technique(
+            candidate.technique_id
+        )
+
+        evidence = []
+
+        for reference in candidate.evidence_refs:
+            stored = reference_metadata[reference]
+
+            evidence.append({
+                "reference": reference,
+                "text": stored.get("text", ""),
+            })
+
+        review_items.append({
+            "technique_id": candidate.technique_id,
+            "official_title": catalogue_entry["title"],
+            "official_description": catalogue_entry.get("text", ""),
+            "rationale": candidate.rationale,
+            "evidence": evidence,
+        })
+
+    review_response = await _call_json(
+        ATTCK_REVIEW_SYSTEM_PROMPT,
+        json.dumps(review_items, ensure_ascii=False),
+    )
+
+    reviews = review_response.get("reviews")
+
+    if not isinstance(reviews, list):
+        logger.warning(
+            "ATT&CK review returned an invalid response; "
+            "discarding candidates."
+        )
+        return []
+
+    supported_ids = set()
+
+    for review in reviews:
+        if not isinstance(review, dict):
+            continue
+
+        technique_id = review.get("technique_id")
+        supported = review.get("supported")
+
+        if isinstance(technique_id, str) and supported is True:
+            supported_ids.add(technique_id)
+
+    return [
+        candidate
+        for candidate in validated
+        if candidate.technique_id in supported_ids
+    ]
+
 async def _generate_flat(
     engagement_id: str,
     focus_instructions: str,
@@ -729,7 +911,10 @@ async def _generate_flat(
             )
 
             # Store trusted metadata for evidence validation.
-            reference_metadata[reference] = metadata
+            reference_metadata[reference] = {
+                "metadata": metadata,
+                "text": text,
+            }
 
             # Supply the exact reference alongside the text to the model.
             parts.append(f"[Evidence reference: {reference}]\n{text}")
@@ -749,18 +934,17 @@ async def _generate_flat(
 
     data = await _call_json(FLAT_SYSTEM_PROMPT, user_content)
 
-    # Remove placeholder status findings and validate evidence references.
-    
+    # Remove placeholder status findings before evidence validation.
+    data = _remove_no_mapping_status_findings(data)
     data = _normalise_finding_remediation(data)
     _validate_references(reference_metadata, data)
 
     # Populate and validate ATT&CK candidates using the authoritative
     # local catalogue. The model does not supply technique titles.
-    data["attck_candidate_mappings"] = _validated_attck_candidates(
+    data["attck_candidate_mappings"] = await _review_attck_candidates(
         data.get("attck_candidate_mappings", []),
         reference_metadata,
     )
-
     return SecurityReport.model_validate(data)
 
 # ---- Map-reduce path (large engagements) ---------------------------------
@@ -896,7 +1080,10 @@ async def _generate_map_reduce(
                 metadata,
             )
 
-            reference_metadata[reference] = metadata
+            reference_metadata[reference] = {
+                "metadata": metadata,
+                "text": chunk_dict["text"],
+            }
 
     progress.start(
         total=sum(len(batches) for _, batches in plan) + 1,
@@ -972,7 +1159,7 @@ async def _generate_map_reduce(
     # in the local catalogue and cite genuine evidence references.
     # Fortis assigns the pending human-review status; the model cannot
     # approve or confirm an ATT&CK mapping.
-    data["attck_candidate_mappings"] = _validated_attck_candidates(
+    data["attck_candidate_mappings"] = await _review_attck_candidates(
         data.get("attck_candidate_mappings", []),
         reference_metadata,
     )

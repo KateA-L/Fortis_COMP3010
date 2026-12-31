@@ -1,8 +1,6 @@
-
 import asyncio
 
 from core import analysis
-
 
 def test_generate_flat_enriches_attck_candidate(monkeypatch):
     evidence_hash = "a" * 64
@@ -13,6 +11,20 @@ def test_generate_flat_enriches_attck_candidate(monkeypatch):
     )
 
     async def fake_call_json(system_prompt, user_content):
+        if system_prompt == analysis.ATTCK_REVIEW_SYSTEM_PROMPT:
+            return {
+                "reviews": [
+                    {
+                        "technique_id": "T1197",
+                        "supported": True,
+                        "reason": (
+                            "The cited evidence supports the "
+                            "BITS Jobs technique."
+                        ),
+                    }
+                ]
+            }
+
         return {
             "title": "Test Security Report",
             "client_context": "A test engagement.",
@@ -106,3 +118,53 @@ def test_normalise_finding_remediation():
         "appropriate remediation."
     )
     assert result["findings"][2]["remediation"] == "Review access controls."
+
+def test_remove_no_mapping_status_findings():
+    from core.analysis import _remove_no_mapping_status_findings
+
+    data = {
+        "findings": [
+            {
+                "title": "No MITRE ATT&CK Mapping",
+                "severity": "Informational",
+            },
+            {
+                "title": "Suspicious USB activity",
+                "severity": "Medium",
+            },
+            {
+                "title": "no mitre attack mapping",
+                "severity": "Informational",
+            },
+        ]
+    }
+
+    result = _remove_no_mapping_status_findings(data)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["title"] == "Suspicious USB activity"
+
+def test_validate_references_accepts_lowercase_evidence_prefix():
+    from core.analysis import _validate_references
+
+    trusted_ref = (
+        "EVIDENCE:2b5a8e20-7688-477a-ac3f-8ff8f202ff92:"
+        "SHA256:b1cfee3ae72912e6721723c9b96b5698e4d3bc8a9483c26f24c24a52c65b8eca:"
+        "CHUNK:0"
+    )
+
+    model_ref = trusted_ref.replace("EVIDENCE:", "Evidence:", 1)
+
+    reference_metadata = {trusted_ref: {}}
+    response = {
+        "findings": [
+            {
+                "title": "Test finding",
+                "evidence_refs": [model_ref],
+            }
+        ]
+    }
+
+    _validate_references(reference_metadata, response)
+
+    assert response["findings"][0]["evidence_refs"] == [trusted_ref]

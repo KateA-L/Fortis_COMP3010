@@ -1,0 +1,11 @@
+﻿file,sha256,assertions_detected,assertions_total,coverage_percent,error
+evaluation\reports\3-3_20261231010830_b07e4a.docx,5b9829532b7715eec0a07a4d737d81ec2c2fb34c4632bf78165651d9e2b33b78,1,10,10.0,
+evaluation\reports\3-ept-test-3-sha256_20261227161458_0b0c84.docx,0243c611789d3586251003576895b50deaf39aa6c774dfd543687a64c8ab742f,1,10,10.0,
+evaluation\reports\3-ept-test-3-sha256_20261228163402_2bde44.docx,cf6f58a009f1f16ff3c798454ca28c408dd3cf1fde7a9c4efe1e444a1f319f24,3,10,30.0,
+evaluation\reports\3-ept-test-3-sha256_20261228164011_4ca94f.docx,6af56c4c94b20093c41c83d90d10952cc444d69f88f0df4f894ad50eeeb4bfd1,2,10,20.0,
+evaluation\reports\4-4_20261231012026_9b912b.docx,69ca844ee8a202ba316ee3e569696ff88ccfb2667d816fdeff76cb2339d4d598,3,10,30.0,
+evaluation\reports\forensic-test-1-forensic-test-1_20261230181310_0cf2ba.docx,3e9d4cb104b3ce1f588cf04f31542f20922d9d12a27b8218049586f080858173,4,10,40.0,
+evaluation\reports\forensic-test-1-forensic-test-1_20261230221335_46e742.docx,8233328323b6c39738fd1f9f11854f599e94ccc6d057f5f647cef1b542d2e87a,2,10,20.0,
+evaluation\reports\report-test-1-report-test-1_20261230223249_be891b.docx,b519be38bb1fee722030919007309361bd344e654b6928a551011221c48f151e,5,10,50.0,
+evaluation\reports\report-test-2-report-test-2_20261230224653_e20d1b.docx,0d9120e3d2729c2e7eed695663e4c315b189a4df8a8f2e3bc8187d27eb187ba7,3,10,30.0,
+evaluation\reports\report-test-2-report-test-2_20261230232053_24a40b.docx,444789ebb9a473ac7a064604ddfd43d9b0144be85551261b03d5585f7a4d96ba,2,10,20.0,
