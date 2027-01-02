@@ -3,7 +3,7 @@
     {
       "technique_id": "T1190",
       "supported": false,
-      "reason": "The cited evidence does not demonstrate the required behaviour. It only provides forensic acquisition notes and does not show any attempt to exploit a weakness in the system to initially access the network."
+      "reason": "The cited evidence does not demonstrate the exploitation of a public-facing application. It only mentions a project manager's report of a suspicious file appearing on a shared project workstation, but does not provide any evidence of exploitation of a weakness in an Internet-facing host or system."
     }
   ]
 }

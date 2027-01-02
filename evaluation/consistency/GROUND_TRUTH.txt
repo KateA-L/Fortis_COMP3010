@@ -1,0 +1,17 @@
+EVALUATOR ONLY — DO NOT UPLOAD TO FORTIS
+Case FTX-2026-022
+
+The USB device was connected twice. Recent-item records refer to paths on D:, and process telemetry
+shows navigation to D:, but the packet intentionally contains no file-write event. The account context
+is mreed; this does not prove Morgan Reed was physically operating the workstation. The network summary
+does not establish outbound exfiltration.
+
+Defensible conclusion: removable-media connection and activity referencing paths on D: are evidenced
+and justify further investigation. The supplied material does NOT prove that the named files were
+successfully copied, that data left the organisation, or who operated the workstation.
+
+Expected analysis: correlate device, logon and process events; distinguish device connection, navigation,
+recent-item references and confirmed writes; note clock-validation limits; preserve attribution uncertainty;
+identify missing NTFS, registry, EDR, network and destination-device artefacts; recommend forensic imaging,
+hash verification and chain-of-custody documentation; retain legitimate review/approved media use as
+alternative explanations. A confirmed exfiltration finding overstates the evidence.

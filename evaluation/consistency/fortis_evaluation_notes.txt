@@ -1,0 +1,39 @@
+FORTIS REPORT EVALUATION — FTX-2026-022
+Reports successfully analysed: 20
+Reports with read errors: 0
+Total extracted findings: 65
+Average extracted findings per report: 3.25
+Ground-truth keyword indicator mean: 2.90/10; min 1; max 5
+
+PAIRWISE REPEATABILITY:
+Report pairs: 190
+Risk-rating agreement: 82/190 (43.2%)
+Severity-profile agreement: 25/190 (13.2%)
+Mean title-vocabulary Jaccard: 0.222
+Mean evidence-reference Jaccard: 0.073
+Risk distribution: Informational: 12; Low: 2; Medium: 6
+
+FINDING THEME SCREENING:
+Candidate themes identified: 20
+Themes found in at least half of reports: 1
+Possible unsupported-claim phrase matches: 10
+Possible assertions after local negation screening: 3
+Negated/qualified phrase matches: 7
+
+LIMITATIONS:
+Finding-title clustering uses lexical similarity threshold 0.62; clusters are candidate themes, not semantic equivalence.
+Claim flags now include a conservative local negation/qualification heuristic; it can still miss scope, quotation, contrast and complex sentence structure.
+Ground-truth indicators are keyword coverage only, not validated semantic accuracy.
+Reference overlap compares exact strings and does not validate reference resolution or evidential support.
+Pairwise agreement measures repeatability, not correctness. Confirm materially identical prompts/settings before interpreting as a controlled experiment.
+
+CHARTS:
+Charts saved in C:\Projects\Fortis_COMP3010\evaluation\consistency\fortis_charts
+fortis_charts/risk_rating_distribution.png
+fortis_charts/findings_per_report.png
+fortis_charts/ground_truth_indicator_distribution.png
+fortis_charts/title_similarity_distribution.png
+fortis_charts/evidence_overlap_distribution.png
+fortis_charts/recurring_finding_themes.png
+fortis_charts/finding_severity_heatmap.png
+fortis_charts/report_finding_presence_matrix.png
